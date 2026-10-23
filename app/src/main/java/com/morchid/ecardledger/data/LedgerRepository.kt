@@ -1,4 +1,4 @@
-﻿package com.morchid.ecardledger.data
+package com.morchid.ecardledger.data
 
 import android.content.Context
 import com.morchid.ecardledger.data.school.CampusCardProvider
@@ -718,6 +718,18 @@ class LedgerRepository(context: Context) {
     // ---------------------------------------------------------------- 通知来源白名单
 
     /**
+     * 这些字**永远不能**当发送方白名单：它们是 App 名字，不是支付发送方。
+     *
+     * 「支付宝」曾经写在默认值里。而支付宝的**每一条**通知标题都带这两个字，
+     * 于是整个支付宝的通知都被当成"可信支付来源"，正文里随便一个数字就变成一笔账
+     * （真机反馈：支付宝的通知几乎全被抓了）。
+     *
+     * 关键点：这里在**读取时**过滤，而不是只改 [PaymentNotificationParser.DEFAULT_SENDERS]。
+     * 默认值在第一次运行时就写进数据库了，光改默认值对已经装过的用户不生效。
+     */
+    private val BANNED_SENDERS = listOf("支付宝")
+
+    /**
      * 支付通知的发送方白名单（通知**标题**里出现即认为是支付通知）。
      *
      * 这是「先筛一道」的硬门槛：聊天消息的标题是联系人/群名，过不了这一关。
@@ -725,15 +737,21 @@ class LedgerRepository(context: Context) {
      */
     fun senders(): List<String> {
         val stored = db.getMeta(KEY_NOTIF_SENDERS)
-        if (stored.isNullOrBlank()) return PaymentNotificationParser.DEFAULT_SENDERS
-        val list = stored.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
-        return list.ifEmpty { PaymentNotificationParser.DEFAULT_SENDERS }
+        val raw = if (stored.isNullOrBlank()) {
+            PaymentNotificationParser.DEFAULT_SENDERS
+        } else {
+            stored.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+                .ifEmpty { PaymentNotificationParser.DEFAULT_SENDERS }
+        }
+        return raw.filterNot { name -> BANNED_SENDERS.any { it.equals(name, ignoreCase = true) } }
     }
 
-    /** @return true 表示新增成功；false 表示已存在或为空 */
+    /** @return true 表示新增成功；false 表示已存在、为空、或是不允许的 App 名 */
     fun addSender(sender: String): Boolean {
         val name = sender.trim()
         if (name.isEmpty()) return false
+        // 不允许把 App 名字加回来
+        if (BANNED_SENDERS.any { it.equals(name, ignoreCase = true) }) return false
         val current = senders()
         if (current.any { it.equals(name, ignoreCase = true) }) return false
         db.putMeta(KEY_NOTIF_SENDERS, (current + name).joinToString("\n"))

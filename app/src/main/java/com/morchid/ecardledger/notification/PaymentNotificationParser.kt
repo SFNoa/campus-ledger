@@ -81,8 +81,13 @@ object PaymentNotificationParser {
         "微信支付",
         "微信收款助手",
         "微信支付凭证",
-        "支付宝",
         "支付宝支付",
+        // 注意：「支付宝」**故意不在这里**。
+        // 它是 App 名字，不是发送方标记 —— 支付宝所有通知的标题都带这两个字。
+        // 放进来之后整个支付宝的通知都被当成"可信支付来源"，正文里随便一个数字
+        // 就会被记成一笔账（真机反馈：支付宝的通知几乎全被抓了）。
+        // 支付宝的支付改为**内容驱动**：正文出现支付措辞（见 PLATFORM_PHRASES）才算，
+        // 而且支付宝没有聊天场景，措辞 + 金额 + 方向齐全时直接认定为确定收支。
     )
 
     /**
@@ -97,8 +102,8 @@ object PaymentNotificationParser {
      * 现在两条都补上了，并且这类只靠措辞认出来的会标成**待确认**让用户核对一遍。
      */
     private val PLATFORM_PHRASES = listOf(
-        "支付成功", "付款成功", "已支付", "支付凭证", "交易成功", "扣款成功",
-        "收款到账", "已收款", "退款成功", "已退款", "微信支付凭证", "交易提醒",
+        "支付成功", "付款成功", "已支付", "已付款", "实付款", "支付凭证", "交易成功", "扣款成功",
+        "已扣款", "消费成功", "收款到账", "已收款", "退款成功", "已退款", "微信支付凭证", "交易提醒",
         "退款到账", "退款", "已退", "退回", "原路退",
     )
 
@@ -139,6 +144,21 @@ object PaymentNotificationParser {
 
     /** 最弱：正文里单独一个「12.00」。只在来源可信时兜底用 */
     private val BARE_AMOUNT_PATTERN = Regex("""(?:^|[\s，,。:：])(\d{1,9}\.\d{2})(?=$|[\s，,。])""")
+
+    /**
+     * 优惠类金额：「已优惠 2.00 元」「立减 5 元」。
+     *
+     * 这类数字出现在支付通知里，但**不是实付金额**。
+     * 真机样本：「支付成功 已优惠 2.00 元，实际支付 18.50 元」——
+     * 取第一个金额会记成 2.00，所以提取前先把它们剔掉。
+     * 只影响金额提取，原文照旧保留。
+     */
+    private val DISCOUNT_AMOUNT_PATTERNS = listOf(
+        Regex("""(?:已优惠|优惠|立减|减免|折扣|满减)[:：\s]*[¥￥]?\s*\d{1,9}(?:\.\d{1,2})?\s*元?"""),
+    )
+
+    private fun stripDiscountAmounts(text: String): String =
+        DISCOUNT_AMOUNT_PATTERNS.fold(text) { acc, pattern -> pattern.replace(acc, " ") }
 
     // ------------------------------------------------------------ 商户
 
@@ -188,7 +208,8 @@ object PaymentNotificationParser {
         // 忽略词**只在来源不可信时生效**：它们是用来挡聊天/广告的。
         // 真机反馈：微信支付的通知里常写「已优惠 ¥1.00」，老规则命中「优惠」把整条通知丢了，
         // 表现就是「有的微信/支付宝支付金额读不出来」。
-        if (!senderTrusted && IGNORE_WHEN_UNTRUSTED.any { body.contains(it) }) {
+        // 命中支付措辞的一律不拦 —— 那已经是确认的支付了（比如支付宝的「支付成功，已优惠2元」）。
+        if (!senderTrusted && !platformPhrase && IGNORE_WHEN_UNTRUSTED.any { body.contains(it) }) {
             return NotificationParse.Ignore
         }
 
@@ -209,7 +230,13 @@ object PaymentNotificationParser {
         // 真机反馈：支付宝支出、微信退款常写成「12.00元」而不带 ¥ 符号，
         // 老规则在这种通知上认不出金额，全落成了待确认。
         // 来源可信时再放宽一档：允许正文里孤零零一个「12.00」（有些版本真就这么写）。
-        val amountCents = extractAmountCents(body, allowWeakPatterns = true, allowBareNumber = senderTrusted)
+        val amountCents = extractAmountCents(
+            // 先剔掉优惠金额，否则「已优惠 2.00 元，实际支付 18.50 元」会记成 2.00
+            stripDiscountAmounts(body),
+            allowWeakPatterns = true,
+            // 命中支付措辞时也允许「正文里一个 18.50」这种写法
+            allowBareNumber = senderTrusted || platformPhrase,
+        )
 
         if (amountCents == null || amountCents <= 0L) {
             return NotificationParse.NeedsReview(
@@ -220,6 +247,17 @@ object PaymentNotificationParser {
         }
 
         val direction = detectDirection(body)
+        // 什么时候算"确定收支"（直接入账），什么时候降级成"待确认"：
+        //
+        //  - 标题是可信发送方（微信支付…）→ 确定
+        //  - 支付宝：没有聊天场景，正文出现支付措辞 + 金额 + 方向，三者齐了就足够确定。
+        //    真机反馈：「交易提醒 你有一笔1.91元的支出…」标题不在白名单里，
+        //    金额和方向都认出来了，却仍然落在待确认里，用户要手动确认一遍。
+        //  - 微信：**不能**这么放宽。微信有聊天，好友发一句"我支付成功了，50元转你了"
+        //    同样能凑齐措辞 + 金额 + 方向，只能降级成待确认让用户看一眼。
+        val confident = direction != null && (
+            senderTrusted || (channel == AccountType.ALIPAY && platformPhrase)
+        )
         return NotificationParse.Parsed(
             ParsedPayment(
                 accountType = channel,
@@ -227,12 +265,7 @@ object PaymentNotificationParser {
                 isIncome = direction == true,
                 merchant = extractMerchant(body, channel),
                 rawText = body,
-                // 只靠正文措辞认出来的（发送方不可信）、或方向不明的 → 标成待确认让用户核对
-                confidence = if (direction == null || !senderTrusted) {
-                    ParsedPayment.Confidence.LOW
-                } else {
-                    ParsedPayment.Confidence.HIGH
-                },
+                confidence = if (confident) ParsedPayment.Confidence.HIGH else ParsedPayment.Confidence.LOW,
             ),
         )
     }

@@ -967,4 +967,33 @@ class LedgerRepositoryTest {
         // 改名会跨重启保持（落库了，不是内存里的）
         assertEquals("三食堂", repo().allEntries().single().merchant)
     }
+
+    // ---------------------------------------------------------------- 发送方白名单的脏数据
+
+    @Test
+    fun `「支付宝」不能当发送方白名单`() {
+        assertFalse(
+            "「支付宝」是 App 名字，所有支付宝通知的标题都是它",
+            PaymentNotificationParser.DEFAULT_SENDERS.contains("支付宝"),
+        )
+        val r = repo()
+        assertFalse(r.senders().contains("支付宝"))
+        assertFalse("也不允许从诊断里加回来", r.addSender("支付宝"))
+    }
+
+    @Test
+    fun `老数据库里存了「支付宝」也要在读取时过滤掉`() {
+        // 模拟升级前的数据：数据库里就写着「支付宝」
+        // （默认值在第一次运行时已经写入，光改 DEFAULT_SENDERS 对老用户不生效）
+        val ctx = RuntimeEnvironment.getApplication()
+        val nl = 10.toChar().toString()
+        LedgerDb(ctx).use { db ->
+            db.putMeta("notif_senders", listOf("微信支付", "支付宝", "支付宝支付").joinToString(nl))
+        }
+
+        val senders = repo().senders()
+        assertFalse("老数据要自愈", senders.contains("支付宝"))
+        assertTrue("真发送方不能连带被删", senders.contains("微信支付"))
+        assertTrue(senders.contains("支付宝支付"))
+    }
 }

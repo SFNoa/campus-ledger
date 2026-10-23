@@ -215,7 +215,10 @@ class PaymentNotificationParserTest {
         val defaults = PaymentNotificationParser.DEFAULT_SENDERS
         assertTrue(PaymentNotificationParser.isTrustedSender("微信支付", defaults))
         assertTrue("标题里含白名单词即可，允许前后有其它字", PaymentNotificationParser.isTrustedSender("微信支付凭证", defaults))
-        assertTrue(PaymentNotificationParser.isTrustedSender("支付宝", defaults))
+        assertFalse(
+            "「支付宝」是 App 名字不是发送方：把它当可信来源的话，整个支付宝的通知都会被抓",
+            PaymentNotificationParser.isTrustedSender("支付宝", defaults),
+        )
         assertFalse("联系人昵称不是支付来源", PaymentNotificationParser.isTrustedSender("张三", defaults))
         assertFalse("群名也不是", PaymentNotificationParser.isTrustedSender("宿舍群(6)", defaults))
         assertFalse("没有标题就不可信", PaymentNotificationParser.isTrustedSender(null, defaults))
@@ -265,7 +268,11 @@ class PaymentNotificationParserTest {
         val payment = parsed(alipay, "服务提醒", "支付成功 12.00元")
         assertEquals(1200L, payment!!.amountCents)
         assertFalse(payment.isIncome)
-        assertEquals(ParsedPayment.Confidence.LOW, payment.confidence)
+        assertEquals(
+            "支付宝没有聊天场景：措辞 + 金额 + 方向齐了就直接入账，不打扰用户",
+            ParsedPayment.Confidence.HIGH,
+            payment.confidence,
+        )
     }
 
     @Test
@@ -398,5 +405,62 @@ class PaymentNotificationParserTest {
         val a = parsed(wechat, "微信支付", "已支付¥25.50，向「南校区2食堂」付款")
         val b = parsed(wechat, "微信支付", "已支付¥25.50，向「南校区2食堂」付款")
         assertEquals(a, b)
+    }
+
+    // ------------------------------------------------------------ 支付宝：内容驱动
+
+    @Test
+    fun `支付宝的真实交易提醒直接入账——真机抓到的原文`() {
+        // 这是手机上实际抓到的那条，标题「交易提醒」不在白名单里，
+        // 以前金额和方向都认出来了，却还是落在待确认，要用户手动确认一遍
+        val payment = parsed(alipay, "交易提醒", "你有一笔1.91元的支出，点击领取6个支付宝积分。")
+        assertEquals(191L, payment!!.amountCents)
+        assertFalse(payment.isIncome)
+        assertEquals(ParsedPayment.Confidence.HIGH, payment.confidence)
+    }
+
+    @Test
+    fun `支付宝的噪音通知一律忽略——没有支付措辞就不是钱`() {
+        // 「支付宝」是标题，正文是营销/积分/收益之类，以前只要带数字就会记一笔
+        val noises = listOf(
+            "你的余额宝昨日收益 0.35 元，点击查看",
+            "恭喜获得 6 个支付宝积分，快去使用吧",
+            "本期花呗账单已出，共 1523.00 元，请及时还款",
+            "运动步数 8000 步，可兑换 20 积分",
+            "你有 3 张外卖红包待领取，最高 15 元",
+            "支付宝会员日，满 50 元减 10 元",
+        )
+        noises.forEach { body ->
+            assertEquals("这条不该被记账：$body", NotificationParse.Ignore, parse(alipay, "支付宝", body))
+        }
+    }
+
+    @Test
+    fun `支付宝标题下孤零零一个金额但没有任何措辞——忽略`() {
+        // 这条最危险：以前 senderTrusted 为真 + 允许裸金额 → 任何数字都成账
+        assertEquals(NotificationParse.Ignore, parse(alipay, "支付宝", "18.50"))
+        assertEquals(NotificationParse.Ignore, parse(alipay, "支付宝", "今天消费排行第 3 名，共 12 元"))
+    }
+
+    @Test
+    fun `支付宝支付通知里带「已优惠」不能被丢掉`() {
+        // 支付宝现在是"来源不可信"（标题是 App 名），但命中了支付措辞，所以忽略词不该生效
+        val payment = parsed(alipay, "支付宝", "支付成功 已优惠 2.00 元，实际支付 18.50 元")
+        assertEquals(1850L, payment!!.amountCents)
+        assertFalse(payment.isIncome)
+    }
+
+    @Test
+    fun `微信聊天里凑齐措辞和金额时仍然降级为待确认`() {
+        // 微信有聊天场景，不能像支付宝那样放宽
+        val payment = parsed(wechat, friend, "我支付成功了，50 元已经转你了")
+        assertEquals(ParsedPayment.Confidence.LOW, payment!!.confidence)
+    }
+
+    @Test
+    fun `支付宝方向不明时仍然降级为待确认`() {
+        // 有措辞、有金额、但看不出收还是付 → 让用户确认，这是待确认该管的事
+        val payment = parsed(alipay, "交易提醒", "交易成功 12.00元")
+        assertEquals(ParsedPayment.Confidence.LOW, payment!!.confidence)
     }
 }
