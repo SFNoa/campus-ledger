@@ -244,6 +244,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onRefreshCaptcha = viewModel::refreshCaptcha,
                             onResetThrottle = viewModel::resetSyncThrottle,
+                            onWebToken = viewModel::acceptWebToken,
                             onBack = ::pop,
                         )
 

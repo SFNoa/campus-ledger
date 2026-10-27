@@ -46,6 +46,8 @@ fun LoginScreen(
     onRefreshCaptcha: () -> Unit = {},
     /** 立即清零登录/同步冷却 */
     onResetThrottle: () -> Unit = {},
+    /** 网页登录成功后回传 token */
+    onWebToken: (String) -> Unit = {},
     /** 传非 null 时显示「先跳过」—— 绑定校园卡是可选的，不是进门条件 */
     onSkip: (() -> Unit)? = null,
     /** 从「绑定中心」进来时显示返回按钮（那里不需要「跳过」） */
@@ -55,6 +57,7 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var remember by remember { mutableStateOf(true) }
     var captcha by remember { mutableStateOf("") }
+    var showWebLogin by remember { mutableStateOf(false) }
 
     // 验证码图片：学校 2026-10 更新登录页后变成必填
     val captchaBitmap = remember(state.captchaImage) {
@@ -138,6 +141,30 @@ fun LoginScreen(
         }
 
         Spacer(Modifier.height(20.dp))
+        TextButton(
+            onClick = { showWebLogin = true },
+            enabled = !state.loading,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                "学校要求短信验证？用网页登录 →",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        if (showWebLogin && state.webLoginUrl.isNotBlank()) {
+            CampusWebLoginDialog(
+                startUrl = state.webLoginUrl,
+                // 目前只有中南大学一所，域名先写死；接第二所学校时跟着 SchoolProfile 走
+                ecardHost = "ecard.csu.edu.cn",
+                onToken = { t ->
+                    showWebLogin = false
+                    onWebToken(t)
+                },
+                onDismiss = { showWebLogin = false },
+            )
+        }
+
         TextButton(
             onClick = onResetThrottle,
             enabled = !state.loading,

@@ -113,7 +113,7 @@ object EcardApi {
         return Form(action, fields)
     }
 
-    private fun extractToken(url: String): String? {
+    internal fun extractToken(url: String): String? {
         val query = runCatching { URL(url).query }.getOrNull() ?: return null
         val raw = query.split("&").firstOrNull { it.startsWith("synjones-auth=") }
             ?.substringAfter("=") ?: return null

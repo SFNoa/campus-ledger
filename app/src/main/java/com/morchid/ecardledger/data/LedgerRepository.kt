@@ -994,6 +994,30 @@ class LedgerRepository(context: Context) {
      * 现在能不能同步。给界面用：可以据此禁用按钮、或显示「还要等 X 分钟」。
      * 真正的拦截在 [sync] 里，这里只是让界面提前知道。
      */
+    /**
+     * 接受「网页登录」拿到的 token，并立刻查一次卡。
+     *
+     * 学校 2026-10 加了两道验证（图形码 + 短信多因子），逆着接口做既脆弱又过不了验证码。
+     * 所以改成：App 内嵌一个 WebView 走学校的真实登录页，用户在网页里完成所有验证，
+     * 登录成功后 URL 里带着 `synjones-auth=<token>`，把它接回来即可。
+     * 之后照常走我们自己的业务接口（Cookie 是全局共享的，会话直接能用）。
+     *
+     * @return 卡信息；null 表示 token 不可用
+     */
+    suspend fun acceptWebToken(newToken: String): CardInfo? = withContext(Dispatchers.IO) {
+        if (newToken.isBlank()) return@withContext null
+        val account = ensureCampusAccount()
+        token = newToken
+        val card = runCatching { provider().queryCard(http, newToken) }.getOrNull()
+            ?: return@withContext null
+        cachedCard = card
+        // 和正常登录成功走同一条落库路径：余额归账户表管，meta 写一份兼容老读取路径
+        db.updateAccountBalance(account.id, card.balanceCents)
+        db.putMeta(KEY_CARD_BALANCE, card.balanceCents.toString())
+        throttle.noteLoginSuccess()
+        card
+    }
+
     fun syncThrottleDecision(manual: Boolean = true): SyncThrottlePolicy.Decision =
         throttle.syncDecision(manual)
 

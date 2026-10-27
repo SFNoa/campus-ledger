@@ -76,6 +76,8 @@ data class UiState(
     val schoolName: String = "",
     /** 当前选中的院校 id（绑定中心的选择器用） */
     val schoolId: String = "",
+    /** 学校统一身份认证的登录页地址（网页登录用） */
+    val webLoginUrl: String = "",
     /** 首次运行的权限引导是否走过了 */
     val permissionsOnboarded: Boolean = false,
     /** 是否已把本 App 加入电池优化白名单（不豁免的话后台容易被杀，漏记通知） */
@@ -182,6 +184,7 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             campusBindSkipped = repo.isCampusBindSkipped(),
             schoolName = repo.schoolProfile().displayName,
             schoolId = repo.schoolId,
+            webLoginUrl = repo.schoolProfile().casLoginUrl,
             permissionsOnboarded = repo.isPermissionsOnboarded(),
             batteryExempt = isBatteryExempt(),
             notifDiagnostics = repo.isNotificationDiagnosticsOn(),
@@ -244,6 +247,31 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(
                     loading = false,
                     error = e.message ?: e.javaClass.simpleName,
+                )
+            }
+        }
+    }
+
+    /**
+     * 网页登录成功：接住 token、立刻查一次卡，确认能用就把账户点亮。
+     *
+     * 这条路绕开了学校的图形码和短信多因子 —— 那些验证全部在 WebView 里由学校页面完成，
+     * App 只拿最终结果。
+     */
+    fun acceptWebToken(token: String) {
+        _state.value = _state.value.copy(loading = true, error = null)
+        viewModelScope.launch {
+            val card = withContext(Dispatchers.IO) { repo.acceptWebToken(token) }
+            if (card != null) {
+                refresh()
+                _state.value = _state.value.copy(
+                    loading = false,
+                    message = "校园卡已通过网页登录绑定（余额 ¥" + yuan(card.balanceCents) + "）",
+                )
+            } else {
+                _state.value = _state.value.copy(
+                    loading = false,
+                    error = "拿到了 token 但取不到校园卡数据，可能已失效，请再登一次",
                 )
             }
         }
@@ -333,6 +361,7 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             syncBlockedReason = repo.throttleDescription(manual = true),
             schoolName = repo.schoolProfile().displayName,
             schoolId = repo.schoolId,
+            webLoginUrl = repo.schoolProfile().casLoginUrl,
             batteryExempt = isBatteryExempt(),
             notifSenders = repo.senders(),
             notifChannels = repo.channels(),

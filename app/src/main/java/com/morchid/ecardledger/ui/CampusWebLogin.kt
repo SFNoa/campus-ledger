@@ -1,0 +1,78 @@
+package com.morchid.ecardledger.ui
+
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.morchid.ecardledger.data.EcardApi
+
+/**
+ * 用学校自己的登录页登录（内嵌 WebView）。
+ *
+ * 为什么这么做：学校 2026-10 把登录改成了「密码 + 图形码 + 短信多因子」。
+ * 逆着接口做既脆弱（学校一改就废）又过不了人机验证（图形码、短信都得有人在场）。
+ * 让学校的页面自己完成整套验证，App 只在登录成功后从 URL 里接走 token
+ * （`synjones-auth=<token>`，和正常登录拿到的是同一个东西）。
+ *
+ * 好处：学校以后再改验证方式（扫码、人脸、换验证码），这里一行都不用动。
+ *
+ * 注意 Cookie 是全局共享的（CookieManager 单例），所以网页登录建立的会话
+ * App 自己的 HTTP 请求直接能用，不需要额外搬运。
+ */
+@Composable
+fun CampusWebLoginDialog(
+    startUrl: String,
+    /** 登录成功后落到这个域名就意味着拿到了 token */
+    ecardHost: String,
+    onToken: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("网页登录校园卡") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    "在学校页面里完成登录（含短信验证）。成功后会自动回到 App。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(440.dp),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    val u = url ?: return
+                                    if (!u.contains(ecardHost)) return
+                                    val token = EcardApi.extractToken(u) ?: return
+                                    onToken(token)
+                                }
+                            }
+                            loadUrl(startUrl)
+                        }
+                    },
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
