@@ -33,18 +33,23 @@ import com.morchid.ecardledger.data.EcardApi
 @Composable
 fun CampusWebLoginDialog(
     startUrl: String,
-    /** 登录成功后落到这个域名就意味着拿到了 token */
+    /** 登录完成后主动跳到这里：CAS 会话已建立，会直接放行并带 token 回来 */
+    serviceUrl: String,
     ecardHost: String,
     onToken: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // 记住 WebView 实例，用户点"继续"时再让它跳
+    var webRef by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<android.webkit.WebView?>(null)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("网页登录校园卡") },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Text(
-                    "在学校页面里完成登录（含短信验证）。成功后会自动回到 App。",
+                    "在学校页面里完成登录。登进去之后点下面的「我登录好了」。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -52,7 +57,7 @@ fun CampusWebLoginDialog(
                 AndroidView(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(440.dp),
+                        .height(400.dp),
                     factory = { ctx ->
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
@@ -62,17 +67,24 @@ fun CampusWebLoginDialog(
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     val u = url ?: return
-                                    if (!u.contains(ecardHost)) return
+                                    // 只要 URL 里带了 token 就接住，不限定必须落在哪个域名 ——
+                                    // 学校不同版本跳回来的地址不一样，认 token 本身最稳
                                     val token = EcardApi.extractToken(u) ?: return
                                     onToken(token)
                                 }
                             }
+                            webRef = this
                             loadUrl(startUrl)
                         }
                     },
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        confirmButton = {
+            TextButton(onClick = { webRef?.loadUrl(serviceUrl) }) {
+                Text("我登录好了，继续 →")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }

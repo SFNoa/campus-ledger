@@ -155,7 +155,9 @@ fun LoginScreen(
         if (showWebLogin && state.webLoginUrl.isNotBlank()) {
             CampusWebLoginDialog(
                 startUrl = state.webLoginUrl,
-                // 目前只有中南大学一所，域名先写死；接第二所学校时跟着 SchoolProfile 走
+                // 只有中南大学一所，先写死；接第二所学校时跟着 SchoolProfile 走
+                serviceUrl = "https://ecard.csu.edu.cn/berserker-auth/cas/login/wisedu" +
+                    "?targetUrl=https://ecard.csu.edu.cn/plat-pc/?name=loginTransit",
                 ecardHost = "ecard.csu.edu.cn",
                 onToken = { t ->
                     showWebLogin = false
