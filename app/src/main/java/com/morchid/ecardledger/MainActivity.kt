@@ -239,9 +239,10 @@ class MainActivity : ComponentActivity() {
 
                         Screen.CampusBind -> LoginScreen(
                             state = state,
-                            onLogin = { username, password, remember ->
-                                viewModel.login(username, password, remember)
+                            onLogin = { username, password, remember, captcha ->
+                                viewModel.login(username, password, remember, captcha)
                             },
+                            onRefreshCaptcha = viewModel::refreshCaptcha,
                             onBack = ::pop,
                         )
 

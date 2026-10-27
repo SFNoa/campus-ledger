@@ -82,7 +82,7 @@ class UiRenderTest {
     @Test
     fun `登录页能渲染出标题与按钮`() {
         compose.setContent {
-            EcardLedgerTheme { LoginScreen(state = UiState(), onLogin = { _, _, _ -> }) }
+            EcardLedgerTheme { LoginScreen(state = UiState(), onLogin = { _, _, _, _ -> }) }
         }
         compose.onNodeWithText("绑定校园卡").assertIsDisplayed()
         compose.onNodeWithText("登录并同步").assertIsDisplayed()
@@ -95,7 +95,7 @@ class UiRenderTest {
             EcardLedgerTheme {
                 LoginScreen(
                     state = UiState(error = "登录失败：账号或密码不正确"),
-                    onLogin = { _, _, _ -> },
+                    onLogin = { _, _, _, _ -> },
                 )
             }
         }
@@ -105,7 +105,7 @@ class UiRenderTest {
     @Test
     fun `登录页在加载中不崩`() {
         compose.setContent {
-            EcardLedgerTheme { LoginScreen(state = UiState(loading = true), onLogin = { _, _, _ -> }) }
+            EcardLedgerTheme { LoginScreen(state = UiState(loading = true), onLogin = { _, _, _, _ -> }) }
         }
         // 加载时按钮变成进度指示器，按钮文字仍在（Compose 里分支渲染）
         compose.onNodeWithText("绑定校园卡").assertIsDisplayed()

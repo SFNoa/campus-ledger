@@ -10,6 +10,16 @@ import java.net.URLEncoder
 
 class AuthException(message: String) : Exception(message)
 
+/**
+ * 学校要求输入验证码。
+ *
+ * 2026-10-12 学校更新了统一身份认证的登录页（主题 gorgeousCsu20260806），
+ * 把验证码改成了**必填**：`checkNeedCaptcha` 对任何用户名都返回 `isNeed:true`，
+ * 不带 captcha 字段提交一律判失败。所以登录必须拆成两步：
+ * 先拿到图片给用户看，再由用户填进来重试。
+ */
+class CaptchaRequiredException(message: String, val image: ByteArray?) : Exception(message)
+
 data class CardInfo(
     val cardName: String,
     val balanceCents: Long,
@@ -110,6 +120,32 @@ object EcardApi {
         return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
     }
 
+    // ------------------------------------------------------------ 验证码
+
+    /**
+     * 登录页是否要求验证码。
+     *
+     * 金智 CAS 在页面里写一个开关变量 `captchaSwitch = "1"`。
+     * 学校 2026-10 把这玩意打开之后，`pwdFromId` 表单里虽然一直有 `captcha` 字段，
+     * 但以前提交空值也能过，现在不行了。
+     */
+    internal fun captchaRequired(html: String): Boolean =
+        Regex("""captchaSwitch\s*=\s*["']1["']""").containsMatchIn(html)
+
+    /**
+     * 取验证码图片。
+     *
+     * 图片和登录 POST 靠**同一个会话 cookie** 关联，所以调用顺序必须是：
+     * 请求登录页 → 取图 → 提交表单。重复请求登录页不会让图片失效（验证码挂在会话上）。
+     */
+    fun fetchCaptcha(
+        http: HttpClient,
+        profile: SchoolProfile = SchoolRegistry.default,
+    ): ByteArray? = http.requestBytes(
+        profile.casBaseUrl + "/authserver/getCaptcha.htl?" + System.currentTimeMillis(),
+        headers = mapOf("Referer" to profile.casLoginUrl),
+    )
+
     // ------------------------------------------------------------ 登录
 
     /** @return berserker token（JWT） */
@@ -118,9 +154,19 @@ object EcardApi {
         username: String,
         password: String,
         profile: SchoolProfile = SchoolRegistry.default,
+        /** 学校要求验证码时由用户填入；为空且需要验证码时抛 [CaptchaRequiredException] */
+        captcha: String? = null,
     ): String {
         val page = http.request(profile.casLoginUrl)
         if (!page.ok) throw AuthException("打不开统一身份认证登录页（HTTP ${page.status}）")
+
+        // 学校把验证码改成必填之后，先把图取出来让用户填 —— 不填就提交必然失败
+        if (captcha.isNullOrBlank() && captchaRequired(page.body)) {
+            throw CaptchaRequiredException(
+                "学校要求输入验证码（统一身份认证更新后新加的）",
+                fetchCaptcha(http, profile),
+            )
+        }
 
         val form = parseForm(page.body, profile.loginFormId)
             ?: return reuseSessionOrFail(page, profile)
@@ -135,6 +181,7 @@ object EcardApi {
                 f.id == "saltPassword" -> body[f.name] = encrypted
                 f.type == "password" -> Unit                   // 站点 JS 会 disable 掉，浏览器不提交
                 f.name == "username" -> body[f.name] = username
+                f.name == "captcha" -> body[f.name] = captcha.orEmpty()
                 f.type == "checkbox" && !f.checked -> Unit      // 未勾选不提交
                 f.disabled -> Unit
                 else -> body[f.name] = f.value

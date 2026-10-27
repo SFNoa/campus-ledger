@@ -21,8 +21,13 @@ interface CampusCardProvider {
 
     val profile: SchoolProfile
 
-    /** 登录并返回业务 token */
-    fun login(http: HttpClient, username: String, password: String): String
+    /** 登录并返回业务 token；学校要验证码时由 [captcha] 传入用户填的内容 */
+    fun login(
+        http: HttpClient,
+        username: String,
+        password: String,
+        captcha: String? = null,
+    ): String
 
     /** 卡信息（余额等） */
     fun queryCard(http: HttpClient, token: String): CardInfo
@@ -44,8 +49,12 @@ interface CampusCardProvider {
  */
 class SynjonesCampusCardProvider(override val profile: SchoolProfile) : CampusCardProvider {
 
-    override fun login(http: HttpClient, username: String, password: String): String =
-        EcardApi.login(http, username, password, profile)
+    override fun login(
+        http: HttpClient,
+        username: String,
+        password: String,
+        captcha: String?,
+    ): String = EcardApi.login(http, username, password, profile, captcha)
 
     override fun queryCard(http: HttpClient, token: String): CardInfo =
         EcardApi.queryCard(http, token, profile)

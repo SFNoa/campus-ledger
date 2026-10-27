@@ -2,6 +2,7 @@ package com.morchid.ecardledger.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,6 +36,10 @@ class CasSessionReuseTest {
             if (form != null) lastForm = form
             return if (queue.size > 1) queue.removeAt(0) else queue.first()
         }
+
+        /** 验证码图片：不走真实网络 */
+        override fun requestBytes(url: String, headers: Map<String, String>): ByteArray? =
+            byteArrayOf(1, 2, 3)
     }
 
     private fun loginPageHtml(): String =
@@ -55,7 +60,7 @@ class CasSessionReuseTest {
             ),
         )
 
-        assertEquals("AAA.BBB.CCC", EcardApi.login(http, "8207260917", "pw"))
+        assertEquals("AAA.BBB.CCC", EcardApi.login(http, "8207260917", "pw", captcha = "1234"))
 
         assertEquals("应当是「GET 登录页 + POST 凭据」两次请求", 2, http.calls.size)
         assertTrue("第二次必须是 POST", http.calls[1].startsWith("POST"))
@@ -69,7 +74,7 @@ class CasSessionReuseTest {
                 HttpResponse(200, tokenUrl, "<html>ecard</html>", emptyList()),
             ),
         )
-        EcardApi.login(http, "8207260917", "MySecret123")
+        EcardApi.login(http, "8207260917", "MySecret123", captcha = "1234")
 
         val form = http.lastForm!!
         assertEquals("8207260917", form["username"])
@@ -102,7 +107,7 @@ class CasSessionReuseTest {
         assertEquals(
             "会话仍在时必须复用已有会话拿到 token，而不是报「找不到表单」",
             "DDD.EEE.FFF",
-            EcardApi.login(http, "8207260917", "pw"),
+            EcardApi.login(http, "8207260917", "pw", captcha = "1234"),
         )
         assertEquals("复用会话时只应发生一次 GET，不该再提交密码", 1, http.calls.size)
         assertEquals(null, http.lastForm)
@@ -124,11 +129,11 @@ class CasSessionReuseTest {
             ),
         )
 
-        assertEquals("AAA.BBB.CCC", EcardApi.login(http, "8207260917", "pw"))
+        assertEquals("AAA.BBB.CCC", EcardApi.login(http, "8207260917", "pw", captcha = "1234"))
         assertEquals(
             "第二次登录不能失败 —— 这就是线上报的 bug",
             "DDD.EEE.FFF",
-            EcardApi.login(http, "8207260917", "pw"),
+            EcardApi.login(http, "8207260917", "pw", captcha = "1234"),
         )
     }
 
@@ -142,7 +147,7 @@ class CasSessionReuseTest {
             ),
         )
 
-        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p") }
+        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p", captcha = "1234") }
         assertTrue("应提示找不到表单", error.message!!.contains("pwdFromId"))
         assertTrue("应带上最终地址", error.message!!.contains("authserver/login"))
     }
@@ -155,7 +160,7 @@ class CasSessionReuseTest {
             ),
         )
 
-        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p") }
+        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p", captcha = "1234") }
         assertTrue(
             "应当是登录态异常，实际: ${error.message}",
             error.message!!.contains("登录态异常"),
@@ -167,7 +172,7 @@ class CasSessionReuseTest {
         val http = FakeHttp(
             mutableListOf(HttpResponse(503, "https://ca.csu.edu.cn/authserver/login", "", emptyList())),
         )
-        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p") }
+        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p", captcha = "1234") }
         assertTrue(error.message!!.contains("503"))
     }
 
@@ -188,7 +193,7 @@ class CasSessionReuseTest {
         )
 
         val error = assertThrows(AuthException::class.java) {
-            EcardApi.login(http, "8207260917", "wrong-password")
+            EcardApi.login(http, "8207260917", "wrong-password", captcha = "1234")
         }
         assertTrue(
             "应当报「登录失败：认证失败」，实际: ${error.message}",
@@ -207,7 +212,7 @@ class CasSessionReuseTest {
         val http = FakeHttp(
             mutableListOf(HttpResponse(200, casUrl, "<html>no form here</html>", emptyList())),
         )
-        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p") }
+        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p", captcha = "1234") }
         assertTrue(
             "应当报找不到表单，实际: ${error.message}",
             error.message!!.contains("pwdFromId"),
@@ -229,7 +234,7 @@ class CasSessionReuseTest {
             ),
         )
 
-        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p") }
+        val error = assertThrows(AuthException::class.java) { EcardApi.login(http, "u", "p", captcha = "1234") }
         val message = error.message!!
         assertTrue("必须保留学校的解冻时间，否则用户不知道该等多久：$message", message.contains("15:44:30"))
         assertTrue("必须告诉用户去哪儿处理：$message", message.contains("账号解禁"))
@@ -248,5 +253,38 @@ class CasSessionReuseTest {
         val message = EcardApi.describeLoginFailure(null, 503)
         assertTrue(message.contains("503"))
         assertTrue(message.contains("账号或密码"))
+    }
+
+
+    @Test
+    fun `登录页要求验证码时不带 captcha 会先要验证码，不发 POST`() {
+        val http = FakeHttp(
+            mutableListOf(
+                HttpResponse(200, "https://ca.csu.edu.cn/authserver/login?service=x", loginPageHtml(), emptyList()),
+                HttpResponse(200, tokenUrl, "<html>ecard</html>", emptyList()),
+            ),
+        )
+
+        val error = assertThrows(CaptchaRequiredException::class.java) {
+            EcardApi.login(http, "8207260917", "pw")
+        }
+
+        assertNotNull("图片要一起带回来给用户看", error.image)
+        assertEquals("只发了 GET 登录页，不能带空验证码去 POST", 1, http.calls.size)
+    }
+
+    @Test
+    fun `带上验证码后，提交的字段里包含 captcha`() {
+        val http = FakeHttp(
+            mutableListOf(
+                HttpResponse(200, "https://ca.csu.edu.cn/authserver/login?service=x", loginPageHtml(), emptyList()),
+                HttpResponse(200, tokenUrl, "<html>ecard</html>", emptyList()),
+            ),
+        )
+
+        EcardApi.login(http, "8207260917", "pw", captcha = "A1b2")
+
+        assertEquals("A1b2", http.lastForm?.get("captcha"))
+        assertEquals("8207260917", http.lastForm?.get("username"))
     }
 }

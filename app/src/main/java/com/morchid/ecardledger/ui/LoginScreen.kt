@@ -1,5 +1,8 @@
 package com.morchid.ecardledger.ui
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +31,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -34,7 +40,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun LoginScreen(
     state: UiState,
-    onLogin: (String, String, Boolean) -> Unit,
+    /** 第 4 个参数是验证码：学校要求时由用户填入，否则传 null */
+    onLogin: (String, String, Boolean, String?) -> Unit,
+    /** 换一张验证码 */
+    onRefreshCaptcha: () -> Unit = {},
     /** 传非 null 时显示「先跳过」—— 绑定校园卡是可选的，不是进门条件 */
     onSkip: (() -> Unit)? = null,
     /** 从「绑定中心」进来时显示返回按钮（那里不需要「跳过」） */
@@ -43,6 +52,16 @@ fun LoginScreen(
     var username by remember { mutableStateOf(state.username) }
     var password by remember { mutableStateOf("") }
     var remember by remember { mutableStateOf(true) }
+    var captcha by remember { mutableStateOf("") }
+
+    // 验证码图片：学校 2026-10 更新登录页后变成必填
+    val captchaBitmap = remember(state.captchaImage) {
+        state.captchaImage?.let {
+            runCatching {
+                BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -85,6 +104,32 @@ fun LoginScreen(
         )
         Spacer(Modifier.height(12.dp))
 
+        // 学校要求验证码时才会出现
+        if (captchaBitmap != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    bitmap = captchaBitmap,
+                    contentDescription = "验证码",
+                    modifier = Modifier
+                        .height(44.dp)
+                        .background(Color(0xFFF2F2F2)),
+                )
+                Spacer(Modifier.width(10.dp))
+                TextButton(onClick = { captcha = ""; onRefreshCaptcha() }) {
+                    Text("换一张")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = captcha,
+                onValueChange = { captcha = it },
+                label = { Text("验证码（看左边图，区分大小写）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = remember, onCheckedChange = { remember = it })
             Text("在本机记住密码（Android Keystore 加密保存）")
@@ -92,7 +137,10 @@ fun LoginScreen(
 
         Spacer(Modifier.height(20.dp))
         Button(
-            onClick = { onLogin(username.trim(), password, remember) },
+            onClick = {
+                // 有验证码时才带上去；没有就传 null，让 API 判断学校要不要
+                onLogin(username.trim(), password, remember, captcha.trim().ifBlank { null })
+            },
             enabled = !state.loading,
             modifier = Modifier.fillMaxWidth(),
         ) {

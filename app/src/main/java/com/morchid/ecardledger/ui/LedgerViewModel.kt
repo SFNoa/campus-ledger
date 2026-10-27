@@ -1,4 +1,4 @@
-﻿package com.morchid.ecardledger.ui
+package com.morchid.ecardledger.ui
 
 import android.app.Application
 import android.content.Context
@@ -11,6 +11,7 @@ import com.morchid.ecardledger.data.AccountType
 import com.morchid.ecardledger.data.BillFileReader
 import com.morchid.ecardledger.data.BillImporter
 import com.morchid.ecardledger.data.ImageStore
+import com.morchid.ecardledger.data.CaptchaRequiredException
 import com.morchid.ecardledger.data.CardInfo
 import com.morchid.ecardledger.data.LedgerEntry
 import com.morchid.ecardledger.data.LedgerRepository
@@ -96,6 +97,13 @@ data class UiState(
     val accountBalances: Map<String, Long> = emptyMap(),
     /** 只看「待确认」的记录（通知抓来的、金额没认出来的那些） */
     val reviewOnly: Boolean = false,
+    /**
+     * 学校要求的验证码图片（PNG 字节）。
+     *
+     * 非 null 表示"登录被验证码拦住了，等用户填"。
+     * 2026-10 学校更新统一身份认证后，不带验证码的登录一律失败。
+     */
+    val captchaImage: ByteArray? = null,
 
     // ------------------------------------------------ 资产页
     /** 今日收支 + 省钱计划额度 */
@@ -189,8 +197,13 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 首次登录：验证凭据 + 同步流水 */
-    fun login(username: String, password: String, remember: Boolean) {
+    /** 首次登录：验证凭据 + 同步流水；学校要验证码时先返回图片，用户填完再调一次 */
+    fun login(
+        username: String,
+        password: String,
+        remember: Boolean,
+        captcha: String? = null,
+    ) {
         if (username.isBlank() || password.isEmpty()) {
             _state.value = _state.value.copy(error = "请填写学号和密码")
             return
@@ -198,7 +211,7 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(loading = true, error = null, message = null)
         viewModelScope.launch {
             try {
-                val outcome = repo.sync(username, password, manual = true)
+                val outcome = repo.sync(username, password, manual = true, captcha = captcha)
                 // 被频率限制拦住：这次**没发任何请求**，直接告诉用户等多久
                 outcome.throttled?.let {
                     _state.value = _state.value.copy(loading = false, error = it)
@@ -212,6 +225,7 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                     card = outcome.card,
                     entries = repo.allEntries(),
                     lastSync = repo.lastSyncText(),
+                    captchaImage = null,
                     // 密钥库不可用时只提示一句，不影响已经成功的登录
                     message = (outcome.message ?: "") + if (remember && !saved) {
                         "\n\n注意：密码没能保存到本机（系统密钥库不可用），下次打开需要重新登录。"
@@ -219,12 +233,30 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                         ""
                     },
                 )
+            } catch (e: CaptchaRequiredException) {
+                // 学校要验证码：把图给用户看，登录状态先不动
+                _state.value = _state.value.copy(
+                    loading = false,
+                    captchaImage = e.image,
+                    error = "学校要求输入验证码，填好后点登录",
+                )
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     loading = false,
                     error = e.message ?: e.javaClass.simpleName,
                 )
             }
+        }
+    }
+
+    /** 换一张验证码（重新取图即可，图片挂在会话上） */
+    fun refreshCaptcha() {
+        viewModelScope.launch {
+            val image = withContext(Dispatchers.IO) { repo.fetchCaptchaImage() }
+            _state.value = _state.value.copy(
+                captchaImage = image,
+                error = if (image == null) "取验证码失败，检查网络后点「换一张」" else null,
+            )
         }
     }
 

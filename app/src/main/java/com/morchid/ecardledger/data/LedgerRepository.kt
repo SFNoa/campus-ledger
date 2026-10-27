@@ -1028,12 +1028,18 @@ class LedgerRepository(context: Context) {
 
     // ---------------------------------------------------------------- 同步
 
+    /** 取一张新的验证码图片（挂在当前会话上，学校要求验证码时才用） */
+    fun fetchCaptchaImage(): ByteArray? =
+        runCatching { EcardApi.fetchCaptcha(http, schoolProfile()) }.getOrNull()
+
     /** 登录并抓取流水；必须在 IO 线程调用（本函数自己切到 IO） */
     suspend fun sync(
         username: String,
         password: String,
         daysBack: Int = 365,
         manual: Boolean = true,
+        /** 学校要求验证码时，由用户在界面上填好再重试 */
+        captcha: String? = null,
     ): SyncOutcome =
         withContext(Dispatchers.IO) {
             val profile = schoolProfile()
@@ -1068,7 +1074,7 @@ class LedgerRepository(context: Context) {
             // 先记账再发请求：失败的尝试也要计入，否则限制形同虚设
             throttle.noteLoginAttempt()
             val freshToken = try {
-                api.login(http, username, password)
+                api.login(http, username, password, captcha)
             } catch (e: AuthException) {
                 // 只把「认证层面」的失败计入退避：这类才是真正会触发风控的尝试。
                 // 断网、超时之类不算，否则网络不稳的用户会被自己的退避规则锁住。

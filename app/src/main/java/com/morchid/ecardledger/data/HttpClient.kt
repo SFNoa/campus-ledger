@@ -96,6 +96,32 @@ open class HttpClient {
         throw IllegalStateException("重定向次数过多：$url")
     }
 
+    /**
+     * 取二进制响应（验证码图片）。
+     *
+     * 不能走 [request]：它会把响应按 UTF-8 解成字符串，图片会被解坏。
+     * 只做单跳 GET 就够了 —— 验证码接口不会重定向。
+     */
+    open fun requestBytes(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): ByteArray? {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            connectTimeout = 20_000
+            readTimeout = 25_000
+            setRequestProperty("User-Agent", UA)
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        return try {
+            val status = conn.responseCode
+            if (status in 200..299) conn.inputStream.use { it.readBytes() } else null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** 调 ecard 的 berserker 业务接口 */
     fun getJson(url: String, token: String? = null): HttpResponse = request(
         url,
