@@ -148,6 +148,16 @@ object EcardApi {
 
     // ------------------------------------------------------------ 登录
 
+    /**
+     * 验证码往返期间缓存下来的登录页（用户名 → HTML）。
+     *
+     * 关键：**每请求一次登录页，学校就会重新生成一张验证码**（旧的立即作废）。
+     * 所以「取页 → 取图给用户 → 用户填完 → 提交」这一轮里，第二次绝对不能再去取页，
+     * 否则用户填的那张就废了，服务端只会回一句"账号或密码错误"（它不告诉你是验证码错了）。
+     */
+    @Volatile
+    private var pendingLoginPage: Pair<String, String>? = null
+
     /** @return berserker token（JWT） */
     fun login(
         http: HttpClient,
@@ -157,16 +167,26 @@ object EcardApi {
         /** 学校要求验证码时由用户填入；为空且需要验证码时抛 [CaptchaRequiredException] */
         captcha: String? = null,
     ): String {
-        val page = http.request(profile.casLoginUrl)
+        val page = if (!captcha.isNullOrBlank()) {
+            // 复用取验证码时的那一份页面，不再重新请求（重新请求会让验证码作废）
+            pendingLoginPage
+                ?.takeIf { it.first == username }
+                ?.let { HttpResponse(200, profile.casLoginUrl, it.second, emptyList()) }
+                ?: http.request(profile.casLoginUrl)
+        } else {
+            http.request(profile.casLoginUrl)
+        }
         if (!page.ok) throw AuthException("打不开统一身份认证登录页（HTTP ${page.status}）")
 
         // 学校把验证码改成必填之后，先把图取出来让用户填 —— 不填就提交必然失败
         if (captcha.isNullOrBlank() && captchaRequired(page.body)) {
+            pendingLoginPage = username to page.body
             throw CaptchaRequiredException(
                 "学校要求输入验证码（统一身份认证更新后新加的）",
                 fetchCaptcha(http, profile),
             )
         }
+        pendingLoginPage = null
 
         val form = parseForm(page.body, profile.loginFormId)
             ?: return reuseSessionOrFail(page, profile)
