@@ -1049,7 +1049,8 @@ class LedgerRepository(context: Context) {
             //    先请求、失败了再判断「是不是太频繁」是没用的：那次访问已经被服务端算进去了，
             //    而它正是触发学校风控（账号频繁访问 → 冻结）的原因。
             val syncDecision = throttle.syncDecision(manual = manual)
-            if (!syncDecision.allowed) {
+            // 同上：手工填验证码的登录不受任何冷却拦住（下面还有一道 loginDecision）
+            if (captcha.isNullOrBlank() && !syncDecision.allowed) {
                 return@withContext SyncOutcome.blocked(
                     SyncThrottlePolicy.describeDecision(now, syncDecision),
                     cachedCard,
