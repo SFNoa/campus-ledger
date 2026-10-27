@@ -1028,6 +1028,11 @@ class LedgerRepository(context: Context) {
         // 把 WebView 的会话 cookie 接进 App 自己的 cookie 仓库。
         // 查余额只要 token，但查流水还要这份 cookie，缺了就会报「凭据失效」。
         runCatching { adoptWebCookies() }
+        android.util.Log.i(
+            "EcardSync",
+            "web login: tokenLen=${newToken.length} cookiePresent=${!WebSessionBridge.cookieHeader.isNullOrBlank()} " +
+                "ua=${WebSessionBridge.userAgent}",
+        )
         val card = runCatching { provider().queryCard(http, newToken) }.getOrNull()
             ?: return@withContext null
         cachedCard = card

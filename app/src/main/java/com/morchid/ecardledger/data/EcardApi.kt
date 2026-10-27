@@ -357,6 +357,22 @@ object EcardApi {
             profile.synAccessSource?.let { append("&synAccessSource=").append(it) }
         }
         val res = http.getJson("${profile.turnoverUrl}?$params", token)
+        // 诊断日志：排查"凭据失效"时，我们需要看到服务端到底回了什么。
+        // 只在失败时打（成功时打一行总数，便于确认真的拉到了数据）
+        val bodySnippet = res.body.take(300).replace(10.toChar(), 32.toChar())
+        if (res.status !in 200..299) {
+            android.util.Log.e(
+                "EcardSync",
+                "turnover HTTP ${res.status} url=${profile.turnoverUrl} tokenLen=${token.length} " +
+                    "body=$bodySnippet",
+            )
+        } else {
+            val page0 = runCatching { parseTurnoverBody(res.body, res.status) }.getOrNull()
+            android.util.Log.i(
+                "EcardSync",
+                "turnover OK total=${page0?.total} records=${page0?.records?.size}",
+            )
+        }
         return parseTurnoverBody(res.body, res.status)
     }
 
