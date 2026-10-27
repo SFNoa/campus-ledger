@@ -158,6 +158,15 @@ object EcardApi {
     @Volatile
     private var pendingLoginPage: Pair<String, String>? = null
 
+    /**
+     * 是不是"多因子认证"页面。
+     *
+     * 学校 2026-10 起对**非可信浏览器**强制短信二次验证：密码验证通过之后，
+     * 服务端会跳到这个页面要短信验证码。此时密码其实是对的。
+     */
+    internal fun isMfaPage(html: String): Boolean =
+        html.contains("多因子认证") || (html.contains("短信验证码") && html.contains("获取验证码"))
+
     /** @return berserker token（JWT） */
     fun login(
         http: HttpClient,
@@ -223,6 +232,17 @@ object EcardApi {
             form = body,
             headers = mapOf("Origin" to profile.casBaseUrl, "Referer" to page.url),
         )
+
+        // ⚠️ 必须先认多因子认证页面，再判断"是不是登录失败"。
+        // 学校 2026-10 起对非可信浏览器强制短信二次验证：密码验证通过后跳到这个页面，
+        // 而它仍然停在 CAS 域上，会被下面的 isOnEcard 判成失败，再读到页面上残留的提示文字，
+        // 报出误导性的「账号或密码错误」——用户会以为自己密码错了，实际密码是对的。
+        if (isMfaPage(res.body)) {
+            throw AuthException(
+                "密码是对的，但学校要求**短信二次验证**（多因子认证），App 目前走不到这一步。\n\n" +
+                    "可以先用浏览器登录校园卡，App 这边用通知记账或手动维护余额。",
+            )
+        }
 
         // ⚠️ 这里必须比较 **host**，不能拿整个 URL 去找校园卡域名子串：
         // 登录失败时响应仍停在 CAS 域上，而它的 service 查询参数里就编码了校园卡域名
