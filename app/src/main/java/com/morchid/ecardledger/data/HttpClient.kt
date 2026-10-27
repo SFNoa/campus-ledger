@@ -142,8 +142,19 @@ open class HttpClient {
 
     companion object {
         private const val MAX_REDIRECTS = 15
-        const val UA =
+        /** 默认 UA；网页登录成功后会换成 WebView 的 UA（见 WebSessionBridge） */
+        private const val DEFAULT_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+        /**
+         * 实际使用的 UA。
+         *
+         * 为什么允许替换：网页登录是用 WebView（手机 UA）建立的会话，
+         * 如果 App 随后用桌面 UA 拿同一个会话发请求，学校的 WAF 会判定
+         * "同一 session 出现两种客户端" → 直接作废会话。表现就是查余额能过、
+         * 查流水报凭据失效、然后整个登录状态失效。
+         */
+        val UA: String get() = WebSessionBridge.userAgent ?: DEFAULT_UA
     }
 }

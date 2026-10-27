@@ -15,4 +15,8 @@ package com.morchid.ecardledger.data
 object WebSessionBridge {
     @Volatile
     var cookieHeader: String? = null
+
+    /** WebView 的 User-Agent：App 后续请求要用同一个，否则会话会被 WAF 作废 */
+    @Volatile
+    var userAgent: String? = null
 }

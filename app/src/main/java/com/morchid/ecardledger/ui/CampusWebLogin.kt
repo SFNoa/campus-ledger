@@ -75,6 +75,8 @@ fun CampusWebLoginDialog(
                                     // 用的不是同一个 cookie 仓库，查流水缺它会报「凭据失效」
                                     WebSessionBridge.cookieHeader =
                                         CookieManager.getInstance().getCookie(u)
+                                    // UA 也要对齐：会话是手机 UA 建的，App 用桌面 UA 会被当成异常客户端
+                                    WebSessionBridge.userAgent = view?.settings?.userAgentString
                                     onToken(token)
                                 }
                             }
