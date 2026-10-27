@@ -173,6 +173,23 @@ class LedgerRepository(context: Context) {
         cachedCard = null
     }
 
+    /**
+     * 把 WebView 抓到的会话 cookie 注入 App 的 cookie 仓库。
+     *
+     * WebView 用 `android.webkit.CookieManager`，HttpURLConnection 用 `java.net.CookieManager`，
+     * 两者不共享。网页登录后必须搬一次，否则流水接口认不出登录态。
+     */
+    private fun adoptWebCookies() {
+        val header = WebSessionBridge.cookieHeader ?: return
+        if (header.isBlank()) return
+        val jar = (java.net.CookieHandler.getDefault() as? java.net.CookieManager)?.cookieStore ?: return
+        val base = runCatching { java.net.URI(casBaseForCookies()) }.getOrNull() ?: return
+        java.net.HttpCookie.parse(header).forEach { jar.add(base, it) }
+    }
+
+    /** cookie 必须挂在学校域名下，随便挂个 host 服务器不会带过来 */
+    private fun casBaseForCookies(): String = schoolProfile().ecardBaseUrl
+
     fun lastSyncText(): String? = db.getMeta(KEY_LAST_SYNC)
 
     /** 上次同步时间的毫秒值；从未同步过或时间串解析不了时返回 null */
@@ -1008,6 +1025,9 @@ class LedgerRepository(context: Context) {
         if (newToken.isBlank()) return@withContext null
         val account = ensureCampusAccount()
         token = newToken
+        // 把 WebView 的会话 cookie 接进 App 自己的 cookie 仓库。
+        // 查余额只要 token，但查流水还要这份 cookie，缺了就会报「凭据失效」。
+        runCatching { adoptWebCookies() }
         val card = runCatching { provider().queryCard(http, newToken) }.getOrNull()
             ?: return@withContext null
         cachedCard = card

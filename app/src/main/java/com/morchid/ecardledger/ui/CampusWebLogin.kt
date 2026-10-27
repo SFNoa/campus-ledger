@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.morchid.ecardledger.data.EcardApi
+import com.morchid.ecardledger.data.WebSessionBridge
 
 /**
  * 用学校自己的登录页登录（内嵌 WebView）。
@@ -70,6 +71,10 @@ fun CampusWebLoginDialog(
                                     // 只要 URL 里带了 token 就接住，不限定必须落在哪个域名 ——
                                     // 学校不同版本跳回来的地址不一样，认 token 本身最稳
                                     val token = EcardApi.extractToken(u) ?: return
+                                    // 顺手交出会话 cookie：WebView 与 App 的 HTTP 层
+                                    // 用的不是同一个 cookie 仓库，查流水缺它会报「凭据失效」
+                                    WebSessionBridge.cookieHeader =
+                                        CookieManager.getInstance().getCookie(u)
                                     onToken(token)
                                 }
                             }
