@@ -40,7 +40,7 @@ fun CampusWebLoginDialog(
     onDismiss: () -> Unit,
 ) {
     // 记住 WebView 实例，用户点"继续"时再让它跳
-    var webRef by androidx.compose.runtime.remember {
+    val webRef = androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf<android.webkit.WebView?>(null)
     }
     AlertDialog(
@@ -73,7 +73,7 @@ fun CampusWebLoginDialog(
                                     onToken(token)
                                 }
                             }
-                            webRef = this
+                            webRef.value = this
                             loadUrl(startUrl)
                         }
                     },
@@ -81,7 +81,7 @@ fun CampusWebLoginDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { webRef?.loadUrl(serviceUrl) }) {
+            TextButton(onClick = { webRef.value?.loadUrl(serviceUrl) }) {
                 Text("我登录好了，继续 →")
             }
         },
