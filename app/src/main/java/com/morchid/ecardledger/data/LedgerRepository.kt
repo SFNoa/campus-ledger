@@ -1039,7 +1039,8 @@ class LedgerRepository(context: Context) {
         // 和正常登录成功走同一条落库路径：余额归账户表管，meta 写一份兼容老读取路径
         db.updateAccountBalance(account.id, card.balanceCents)
         db.putMeta(KEY_CARD_BALANCE, card.balanceCents.toString())
-        throttle.noteLoginSuccess()
+        // 网页登录成功 = 用户刚证明了自己是本人，退避状态直接清零
+        throttle.reset()
         card
     }
 
@@ -1106,12 +1107,15 @@ class LedgerRepository(context: Context) {
                 )
             }
 
+            // 网页登录已经拿到 token 时，**直接用它**，不要再走账号密码登录：
+            // 学校现在要短信多因子，重新登录必然失败，永远走不到查流水那一步。
+            val existingToken = token
             val loginDecision = throttle.loginDecision()
             // 带验证码的登录**不受退避限制**。
             // 退避的目的是防止无人值守的反复重试（那才是会触发学校风控的行为）；
             // 用户手工填了验证码，说明是人在主动试，拦着他没有任何意义 ——
             // 而且登录成功后 noteLoginSuccess 本来就会把退避清零。
-            if (captcha.isNullOrBlank() && !loginDecision.allowed) {
+            if (existingToken.isNullOrBlank() && captcha.isNullOrBlank() && !loginDecision.allowed) {
                 val until = throttle.blockedUntil()
                 val text = if (until != null && now < until) {
                     // 学校明确给了冻结时间，就说清是什么情况、还要等多久
@@ -1127,7 +1131,7 @@ class LedgerRepository(context: Context) {
 
             // 先记账再发请求：失败的尝试也要计入，否则限制形同虚设
             throttle.noteLoginAttempt()
-            val freshToken = try {
+            val freshToken = existingToken ?: try {
                 api.login(http, username, password, captcha)
             } catch (e: AuthException) {
                 // 只把「认证层面」的失败计入退避：这类才是真正会触发风控的尝试。
