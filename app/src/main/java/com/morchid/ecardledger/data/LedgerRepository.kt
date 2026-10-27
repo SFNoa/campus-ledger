@@ -1057,7 +1057,11 @@ class LedgerRepository(context: Context) {
             }
 
             val loginDecision = throttle.loginDecision()
-            if (!loginDecision.allowed) {
+            // 带验证码的登录**不受退避限制**。
+            // 退避的目的是防止无人值守的反复重试（那才是会触发学校风控的行为）；
+            // 用户手工填了验证码，说明是人在主动试，拦着他没有任何意义 ——
+            // 而且登录成功后 noteLoginSuccess 本来就会把退避清零。
+            if (captcha.isNullOrBlank() && !loginDecision.allowed) {
                 val until = throttle.blockedUntil()
                 val text = if (until != null && now < until) {
                     // 学校明确给了冻结时间，就说清是什么情况、还要等多久
