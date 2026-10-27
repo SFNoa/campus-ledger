@@ -161,6 +161,15 @@ class LedgerRepository(context: Context) {
 
     fun savedCredentials(): Pair<String, String>? = credentials.load()
 
+    /**
+     * 是否有可用的校园卡凭据。
+     *
+     * 两条来源：存下来的账号密码，或者网页登录拿到的 token。
+     * 网页登录这条路**没有密码可存**，所以同步入口不能只认 [savedCredentials] ——
+     * 否则用户明明刚登录成功，点同步却被告知"凭据没保存，请重新登录"。
+     */
+    fun hasCampusCredential(): Boolean = credentials.load() != null || !token.isNullOrBlank()
+
     /** @return 是否成功加密保存；Keystore 不可用时返回 false，不抛异常 */
     fun saveCredentials(username: String, password: String): Boolean =
         credentials.save(username, password)

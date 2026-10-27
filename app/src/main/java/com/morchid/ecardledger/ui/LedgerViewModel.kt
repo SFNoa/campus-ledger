@@ -307,14 +307,16 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
      *              成功也不弹「新增 N 条」的提示。手动点「同步」时传 false。
      */
     fun syncNow(quiet: Boolean = false) {
-        val saved = repo.savedCredentials()
-        if (saved == null) {
+        // 凭据有两条来源：本机存的账号密码，或者网页登录拿到的 token
+        // （网页登录没有密码可存，但 token 在内存里就是有效凭据）
+        if (!repo.hasCampusCredential()) {
             _state.value = _state.value.copy(
-                error = if (quiet) null else "凭据没保存，请重新登录",
-                syncError = if (quiet) "凭据没保存，无法自动同步" else null,
+                error = if (quiet) null else "还没有校园卡凭据，去绑定中心用网页登录一次",
+                syncError = if (quiet) "没有校园卡凭据，无法自动同步" else null,
             )
             return
         }
+        val saved = repo.savedCredentials() ?: Pair("", "")
         _state.value = _state.value.copy(
             loading = true, error = null, message = null, syncError = null,
         )
