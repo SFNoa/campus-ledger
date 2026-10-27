@@ -44,6 +44,8 @@ fun LoginScreen(
     onLogin: (String, String, Boolean, String?) -> Unit,
     /** 换一张验证码 */
     onRefreshCaptcha: () -> Unit = {},
+    /** 立即清零登录/同步冷却 */
+    onResetThrottle: () -> Unit = {},
     /** 传非 null 时显示「先跳过」—— 绑定校园卡是可选的，不是进门条件 */
     onSkip: (() -> Unit)? = null,
     /** 从「绑定中心」进来时显示返回按钮（那里不需要「跳过」） */
@@ -136,6 +138,17 @@ fun LoginScreen(
         }
 
         Spacer(Modifier.height(20.dp))
+        TextButton(
+            onClick = onResetThrottle,
+            enabled = !state.loading,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                "登录被冷却锁住了？点这里立即重置",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
         Button(
             onClick = {
                 // 有验证码时才带上去；没有就传 null，让 API 判断学校要不要

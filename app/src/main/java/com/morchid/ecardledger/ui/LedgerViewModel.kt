@@ -249,6 +249,18 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 手动清零登录/同步冷却。
+     *
+     * 退避本意是保护账号（连续失败会被学校风控冻结），但它也会把正常用户锁在门外。
+     * 给它一个显式的逃生门：用户知道自己为什么失败、也愿意再试一次时，让他能重来。
+     */
+    fun resetSyncThrottle() {
+        runCatching { repo.resetThrottle() }
+        refresh()
+        _state.value = _state.value.copy(message = "已重置登录冷却，可以立即重试")
+    }
+
     /** 换一张验证码（重新取图即可，图片挂在会话上） */
     fun refreshCaptcha() {
         viewModelScope.launch {

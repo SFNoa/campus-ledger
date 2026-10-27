@@ -243,6 +243,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel.login(username, password, remember, captcha)
                             },
                             onRefreshCaptcha = viewModel::refreshCaptcha,
+                            onResetThrottle = viewModel::resetSyncThrottle,
                             onBack = ::pop,
                         )
 
