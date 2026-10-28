@@ -162,6 +162,10 @@ fun LoginScreen(
                 onToken = { t ->
                     showWebLogin = false
                     onWebToken(t)
+                    // 弹窗拿到 token 就直接退回上一页（绑定中心 → 再退就是主界面）。
+                    // 不依赖 state.loggedIn 的变化：解除绑定后它一直是 true，
+                    // 状态不变，靠它触发的 LaunchedEffect pop 就永远不会执行。
+                    onBack?.invoke()
                 },
                 onDismiss = { showWebLogin = false },
             )
