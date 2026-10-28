@@ -107,6 +107,14 @@ data class UiState(
      */
     val captchaImage: ByteArray? = null,
 
+    /**
+     * 正在自动恢复学校登录。
+     *
+     * 同步失败（token 过期）时置 true → 界面弹出一个小窗，靠 WebView 里还活着的会话
+     * 秒拿一个新 token → 拿到后自动关闭并重试同步。用户看到的就是"闪了一下就好了"。
+     */
+    val restoringLogin: Boolean = false,
+
     // ------------------------------------------------ 资产页
     /** 今日收支 + 省钱计划额度 */
     val today: LedgerRepository.TodayTotals = LedgerRepository.TodayTotals(0, 0, 0),
@@ -295,6 +303,11 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 换一张验证码（重新取图即可，图片挂在会话上） */
+    /** 用户主动关掉"恢复登录"的小窗 */
+    fun dismissRestore() {
+        _state.value = _state.value.copy(restoringLogin = false)
+    }
+
     fun refreshCaptcha() {
         viewModelScope.launch {
             val image = withContext(Dispatchers.IO) { repo.fetchCaptchaImage() }

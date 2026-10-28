@@ -50,6 +50,7 @@ import com.morchid.ecardledger.ui.AkBackground
 import com.morchid.ecardledger.ui.AkBase
 import com.morchid.ecardledger.ui.AssetActions
 import com.morchid.ecardledger.ui.AssetScreen
+import com.morchid.ecardledger.ui.CampusWebLoginDialog
 import com.morchid.ecardledger.ui.BindingActions
 import com.morchid.ecardledger.ui.BindingCenterScreen
 import com.morchid.ecardledger.ui.EcardLedgerTheme
@@ -346,6 +347,19 @@ private fun MainTabs(
     // 返回键：不在资产页 → 先回资产页；已经在资产页 → 不拦截（这时才真的退出）
     BackHandler(enabled = pagerState.currentPage != TAB_ASSET) {
         scope.launch { pagerState.animateScrollToPage(TAB_ASSET) }
+    }
+
+    // 自动恢复登录：token 过期时弹一个可见的小窗，靠还活着的 WebView 会话秒拿新 token
+    if (state.restoringLogin) {
+        CampusWebLoginDialog(
+            startUrl = "https://ecard.csu.edu.cn/berserker-auth/cas/login/wisedu" +
+                "?targetUrl=https://ecard.csu.edu.cn/plat-pc/?name=loginTransit",
+            serviceUrl = "https://ecard.csu.edu.cn/berserker-auth/cas/login/wisedu" +
+                "?targetUrl=https://ecard.csu.edu.cn/plat-pc/?name=loginTransit",
+            ecardHost = "ecard.csu.edu.cn",
+            onToken = viewModel::acceptWebToken,
+            onDismiss = { viewModel.dismissRestore() },
+        )
     }
 
     Scaffold(
