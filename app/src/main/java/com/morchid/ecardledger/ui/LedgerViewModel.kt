@@ -173,7 +173,8 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         // 漏过一次 —— 资产页的顶部轮换图在冷启动时永远是空的（真机验证时才发现）。
         // 现在 refresh() 是唯一的填充点，不会再漏。
         _state.value = UiState(
-            loggedIn = saved != null,
+            // 网页登录没有密码可存，但 token 也算绑定成功 —— 否则「我的」页永远显示未绑定
+            loggedIn = saved != null || repo.hasCampusCredential(),
             username = saved?.first.orEmpty(),
             lastKnownBalanceCents = repo.lastKnownBalanceCents(),
             // 记住登录：注册/解锁过就一直保持，只有主动点「锁定」才要重新输密码。
@@ -190,6 +191,7 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             notifDiagnostics = repo.isNotificationDiagnosticsOn(),
         )
         // 记录、账户、余额、今日收支、轮换图、头像…… 全在这一步填上
+        repo.restoreWebCredential()
         refresh()
         // 还没有本机账号、或还没解锁时不该自动同步 —— 用户还没真正进到 App 里。
         // 用 quiet 模式：失败只在内联位置提示，不弹对话框打断用户。

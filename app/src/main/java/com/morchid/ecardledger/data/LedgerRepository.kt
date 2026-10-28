@@ -168,12 +168,38 @@ class LedgerRepository(context: Context) {
      * 网页登录这条路**没有密码可存**，所以同步入口不能只认 [savedCredentials] ——
      * 否则用户明明刚登录成功，点同步却被告知"凭据没保存，请重新登录"。
      */
-    fun hasCampusCredential(): Boolean = credentials.load() != null || !token.isNullOrBlank()
+    fun hasCampusCredential(): Boolean =
+        credentials.load() != null || !token.isNullOrBlank() || !db.getMeta(KEY_WEB_TOKEN).isNullOrBlank()
+
+    /**
+     * 启动时恢复网页登录的凭据。
+     *
+     * 网页登录只拿到 token + cookie，没有密码可存；不落盘的话 App 一重启就"未绑定"，
+     * 用户得反复重登。这里把上次的 token/cookie 接回来，会话能撑多久就撑多久。
+     */
+    fun restoreWebCredential() {
+        if (!token.isNullOrBlank()) return
+        val savedToken = db.getMeta(KEY_WEB_TOKEN)?.trim().orEmpty()
+        if (savedToken.isEmpty()) return
+        token = savedToken
+        val cookie = db.getMeta(KEY_WEB_COOKIE)?.trim().orEmpty()
+        if (cookie.isNotEmpty()) {
+            WebSessionBridge.cookieHeader = cookie
+            runCatching { adoptWebCookies() }
+        }
+    }
+
+    /** 退出时清掉持久化的网页凭据 */
+    private fun clearWebCredential() {
+        db.putMeta(KEY_WEB_TOKEN, "")
+        db.putMeta(KEY_WEB_COOKIE, "")
+    }
 
     /** @return 是否成功加密保存；Keystore 不可用时返回 false，不抛异常 */
     fun saveCredentials(username: String, password: String): Boolean =
         credentials.save(username, password)
     fun clearCredentials() {
+        clearWebCredential()
         credentials.clear()
         // 同时丢掉 CAS 会话 cookie：否则「退出」后再次登录会复用旧会话、根本不校验密码。
         // 退出就该是真的退出。
@@ -1036,6 +1062,9 @@ class LedgerRepository(context: Context) {
         token = newToken
         // 把 WebView 的会话 cookie 接进 App 自己的 cookie 仓库。
         // 查余额只要 token，但查流水还要这份 cookie，缺了就会报「凭据失效」。
+        // 持久化：重启 App 后靠这两个值恢复登录态，不用再网页登录一次
+        db.putMeta(KEY_WEB_TOKEN, newToken)
+        db.putMeta(KEY_WEB_COOKIE, WebSessionBridge.cookieHeader.orEmpty())
         runCatching { adoptWebCookies() }
         android.util.Log.i(
             "EcardSync",
@@ -1395,6 +1424,9 @@ class LedgerRepository(context: Context) {
         private const val KEY_SESSION_UNLOCKED = "local_session_unlocked"
         private const val KEY_PERMISSIONS_DONE = "permissions_onboarded"
         private const val KEY_NOTIF_SENDERS = "notif_senders"
+        /** 网页登录的 token 与 cookie（重启后靠它们恢复登录态，不用再登一次） */
+        private const val KEY_WEB_TOKEN = "web_campus_token"
+        private const val KEY_WEB_COOKIE = "web_campus_cookie"
         private const val KEY_NOTIF_CHANNELS = "notif_channels"
         private const val KEY_DAILY_BUDGET = "daily_budget_cents"
         private const val KEY_BUDGET_ENABLED = "daily_budget_enabled"
