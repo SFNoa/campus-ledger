@@ -264,6 +264,8 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(loading = true, error = null)
         viewModelScope.launch {
             val card = withContext(Dispatchers.IO) { repo.acceptWebToken(token) }
+            // token 已经存下了：必须立刻刷新，否则「已绑定」和「自动退回」都不会发生
+            refresh()
             if (card != null) {
                 refresh()
                 _state.value = _state.value.copy(
