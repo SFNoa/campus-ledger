@@ -358,6 +358,8 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() {
         _state.value = _state.value.copy(
+            // 网页登录也算绑定：不在这里重算，绑定成功后要等重启才显示"已绑定"
+            loggedIn = repo.savedCredentials() != null || repo.hasCampusCredential(),
             entries = repo.allEntries(),
             lastSync = repo.lastSyncText(),
             accounts = repo.accounts(),
