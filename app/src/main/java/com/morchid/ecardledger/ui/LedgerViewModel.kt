@@ -195,7 +195,8 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
         // 还没有本机账号、或还没解锁时不该自动同步 —— 用户还没真正进到 App 里。
         // 用 quiet 模式：失败只在内联位置提示，不弹对话框打断用户。
-        if (_state.value.hasLocalAccount && saved != null &&
+        // 网页登录拿到的 token 也算凭据：否则走这条路的人永远等不到启动自动同步
+        if (_state.value.hasLocalAccount && repo.hasCampusCredential() &&
             LedgerRepository.shouldAutoSync(repo.lastSyncMillis(), System.currentTimeMillis())
         ) {
             syncNow(quiet = true)
