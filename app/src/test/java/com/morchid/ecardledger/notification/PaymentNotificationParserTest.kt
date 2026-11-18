@@ -256,8 +256,8 @@ class PaymentNotificationParserTest {
         assertEquals(1990L, payment!!.amountCents)
         assertTrue("退款是收入", payment.isIncome)
         assertEquals(
-            "发送方不可信 → 标成待确认让用户核对一遍",
-            ParsedPayment.Confidence.LOW,
+            "金额 + 方向 + 支付措辞齐全，且不是聊天渠道 → 直接入账",
+            ParsedPayment.Confidence.HIGH,
             payment.confidence,
         )
     }
@@ -276,12 +276,13 @@ class PaymentNotificationParserTest {
     }
 
     @Test
-    fun `命中平台措辞就允许 N 元写法，代价是可能把聊天误判成待确认`() {
-        // 这是为修上面两条而放开的：聊天里同时出现「支付成功」和金额时会被记成待确认。
-        // 权衡：宁可多一条待确认（用户能一眼看到、也能补全或删掉），也不要漏掉真实收支。
-        val payment = parsed(wechat, friend, "我支付成功了，50 元已经转你了")
-        assertEquals(5000L, payment!!.amountCents)
-        assertEquals(ParsedPayment.Confidence.LOW, payment.confidence)
+    fun `聊天渠道里出现支付措辞和金额，也一律忽略`() {
+        // 老规则会记成待确认（"宁可多一条"），但真机被灌了 230 条聊天记录 —— 不能这么权衡。
+        // 聊天渠道的判定必须在白名单之前，见 CHAT_CHANNEL_HINTS。
+        assertEquals(
+            NotificationParse.Ignore,
+            PaymentNotificationParser.parse(wechat, friend, "我支付成功了，50 元已经转你了", channelId = "message_channel_new_id"),
+        )
     }
 
     @Test
@@ -451,10 +452,18 @@ class PaymentNotificationParserTest {
     }
 
     @Test
-    fun `微信聊天里凑齐措辞和金额时仍然降级为待确认`() {
-        // 微信有聊天场景，不能像支付宝那样放宽
-        val payment = parsed(wechat, friend, "我支付成功了，50 元已经转你了")
-        assertEquals(ParsedPayment.Confidence.LOW, payment!!.confidence)
+    fun `聊天渠道即使被用户误加进白名单，也还是忽略`() {
+        // 真机事故复现：诊断页那个「这个渠道也当成支付通知」被误点一次，
+        // 整个聊天渠道就成了"可信来源"，于是每条聊天都记成待确认。
+        assertEquals(
+            NotificationParse.Ignore,
+            PaymentNotificationParser.parse(
+                wechat, friend, "[4条] Ame: 美味  Ame: 美味",
+                senders = PaymentNotificationParser.DEFAULT_SENDERS,
+                channelId = "message_channel_new_id",
+                channels = listOf("message_channel_new_id"),
+            ),
+        )
     }
 
     @Test
@@ -462,5 +471,24 @@ class PaymentNotificationParserTest {
         // 有措辞、有金额、但看不出收还是付 → 让用户确认，这是待确认该管的事
         val payment = parsed(alipay, "交易提醒", "交易成功 12.00元")
         assertEquals(ParsedPayment.Confidence.LOW, payment!!.confidence)
+    }
+
+    @Test
+    fun `支付渠道的扣费通知，金额与方向齐全就直接入账`() {
+        // 真机反馈：扣费通知明明读到了金额，却因为标题不在白名单而被降级成待确认
+        val payment = parsed(wechat, "服务通知", "已支付 18.50 元")
+        assertEquals(1850L, payment!!.amountCents)
+        assertEquals(ParsedPayment.Confidence.HIGH, payment.confidence)
+    }
+
+    @Test
+    fun `聊天渠道的各种变体都能识别出来`() {
+        listOf("message_channel_new_id", "chat_channel", "msg_alert", "CONVERSATION").forEach { id ->
+            assertEquals(
+                "渠道 $id 应当被当成聊天渠道忽略",
+                NotificationParse.Ignore,
+                PaymentNotificationParser.parse(wechat, friend, "我支付成功了，50 元转你了", channelId = id),
+            )
+        }
     }
 }

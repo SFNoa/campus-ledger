@@ -180,6 +180,21 @@ object PaymentNotificationParser {
         return result
     }
 
+    /**
+     * 聊天类通知渠道的识别词。
+     *
+     * 微信把聊天消息放在 `message_channel_new_id` 这类渠道里，支付通知走的是别的渠道。
+     * 渠道 id 比标题稳定得多（标题是联系人昵称，谁都能叫「微信支付」）。
+     *
+     * 真机反馈：诊断页那个「这个渠道也当成支付通知」被误点过一次之后，
+     * 整个聊天渠道都成了"可信来源"，于是**每条聊天消息都记成一笔待确认**（230 条）。
+     * 所以这条判断必须**优先于白名单**，用户加错了也不会把聊天记进来。
+     */
+    private val CHAT_CHANNEL_HINTS = listOf("message", "chat", "msg", "conversation")
+
+    private fun isChatChannel(channelId: String?): Boolean =
+        CHAT_CHANNEL_HINTS.any { channelId.orEmpty().contains(it, ignoreCase = true) }
+
     // ------------------------------------------------------------ 入口
 
     /**
@@ -196,6 +211,10 @@ object PaymentNotificationParser {
         val channel = channelOf(packageName) ?: return NotificationParse.Ignore
         val body = listOfNotNull(title, text).joinToString(" ").trim()
         if (body.isEmpty()) return NotificationParse.Ignore
+
+        // 聊天渠道一律不是钱 —— 在判断白名单**之前**就拦掉。
+        // 聊天里也会出现金额、也会出现「支付成功」；而且用户可能误把聊天渠道加进白名单。
+        if (isChatChannel(channelId)) return NotificationParse.Ignore
 
         // 先判断来源可不可信 —— 后面几条规则都取决于它
         val senderTrusted = isTrustedSender(title, senders) ||
@@ -249,15 +268,11 @@ object PaymentNotificationParser {
         val direction = detectDirection(body)
         // 什么时候算"确定收支"（直接入账），什么时候降级成"待确认"：
         //
-        //  - 标题是可信发送方（微信支付…）→ 确定
-        //  - 支付宝：没有聊天场景，正文出现支付措辞 + 金额 + 方向，三者齐了就足够确定。
-        //    真机反馈：「交易提醒 你有一笔1.91元的支出…」标题不在白名单里，
-        //    金额和方向都认出来了，却仍然落在待确认里，用户要手动确认一遍。
-        //  - 微信：**不能**这么放宽。微信有聊天，好友发一句"我支付成功了，50元转你了"
-        //    同样能凑齐措辞 + 金额 + 方向，只能降级成待确认让用户看一眼。
-        val confident = direction != null && (
-            senderTrusted || (channel == AccountType.ALIPAY && platformPhrase)
-        )
+        // 聊天渠道已经在上面被整个排除了，所以到这里还能剩下来的通知都不是聊天。
+        // 这种情况下「金额 + 方向 + 支付措辞」三样齐了就是确定的收支，不该再打扰用户去核对。
+        // 真机反馈：微信/支付宝的扣费通知金额明明读到了，却全部落在待确认里
+        // （因为标题不是白名单里的发送方，被降级了）。
+        val confident = direction != null
         return NotificationParse.Parsed(
             ParsedPayment(
                 accountType = channel,
