@@ -482,13 +482,32 @@ class PaymentNotificationParserTest {
     }
 
     @Test
-    fun `聊天渠道的各种变体都能识别出来`() {
-        listOf("message_channel_new_id", "chat_channel", "msg_alert", "CONVERSATION").forEach { id ->
-            assertEquals(
-                "渠道 $id 应当被当成聊天渠道忽略",
-                NotificationParse.Ignore,
-                PaymentNotificationParser.parse(wechat, friend, "我支付成功了，50 元转你了", channelId = id),
-            )
+    fun `只有微信的聊天渠道 id 会被当成聊天，别的渠道不能误伤`() {
+        // 精确匹配：只有微信那个固定 id 算聊天
+        assertEquals(
+            NotificationParse.Ignore,
+            PaymentNotificationParser.parse(wechat, friend, "我支付成功了，50 元转你了", channelId = "message_channel_new_id"),
+        )
+        // 名字里带 message/msg 但其实是支付渠道的 → 必须照常解析
+        listOf("wechat_pay_message", "pay_msg_channel").forEach { id ->
+            val payment = (
+                PaymentNotificationParser.parse(
+                    wechat, "微信支付", "已支付 18.50 元", channelId = id,
+                ) as? NotificationParse.Parsed
+                )?.payment
+            assertEquals("渠道 $id 是支付渠道，不能被误杀", 1850L, payment?.amountCents)
         }
+    }
+
+    @Test
+    fun `群聊合并消息的 N 条 前缀一律忽略`() {
+        // 微信群聊合并通知的正文以 [4条] 开头，这是硬证据
+        assertEquals(
+            NotificationParse.Ignore,
+            PaymentNotificationParser.parse(
+                wechat, "微信支付", "[4条] Ame: 支付成功了 50 元",
+                channelId = "some_pay_channel",
+            ),
+        )
     }
 }

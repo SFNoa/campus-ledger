@@ -181,19 +181,21 @@ object PaymentNotificationParser {
     }
 
     /**
-     * 聊天类通知渠道的识别词。
+     * 聊天类通知渠道的**精确**渠道 id。
      *
-     * 微信把聊天消息放在 `message_channel_new_id` 这类渠道里，支付通知走的是别的渠道。
-     * 渠道 id 比标题稳定得多（标题是联系人昵称，谁都能叫「微信支付」）。
+     * 微信把聊天消息放在 `message_channel_new_id` 里，支付通知走的是别的渠道。
      *
-     * 真机反馈：诊断页那个「这个渠道也当成支付通知」被误点过一次之后，
-     * 整个聊天渠道都成了"可信来源"，于是**每条聊天消息都记成一笔待确认**（230 条）。
-     * 所以这条判断必须**优先于白名单**，用户加错了也不会把聊天记进来。
+     * ⚠️ 这里必须精确匹配，不能用 contains("message"/"msg"/"chat")：
+     * 那样会把名字里带这些词的**支付渠道**一起误杀，表现为"支付通知被直接忽略"
+     * （真机反馈）。渠道 id 是稳定标识，精确比对足够用。
      */
-    private val CHAT_CHANNEL_HINTS = listOf("message", "chat", "msg", "conversation")
+    private val CHAT_CHANNEL_IDS = setOf("message_channel_new_id")
+
+    /** 微信群聊合并消息的铁证：正文以 `[4条]` 这种开头 */
+    private val MERGED_MESSAGE_PREFIX = Regex("""^\[\d+\s*条\]""")
 
     private fun isChatChannel(channelId: String?): Boolean =
-        CHAT_CHANNEL_HINTS.any { channelId.orEmpty().contains(it, ignoreCase = true) }
+        channelId.orEmpty().trim().lowercase() in CHAT_CHANNEL_IDS
 
     // ------------------------------------------------------------ 入口
 
@@ -212,9 +214,13 @@ object PaymentNotificationParser {
         val body = listOfNotNull(title, text).joinToString(" ").trim()
         if (body.isEmpty()) return NotificationParse.Ignore
 
-        // 聊天渠道一律不是钱 —— 在判断白名单**之前**就拦掉。
-        // 聊天里也会出现金额、也会出现「支付成功」；而且用户可能误把聊天渠道加进白名单。
+        // 聊天消息一律不是钱 —— 在判断白名单**之前**就拦掉。
+        // 两个判据都很硬：微信聊天的固定渠道 id，或者群聊合并消息的 `[N条]` 前缀
+        // （聊天里也会出现金额、也会出现「支付成功」；用户还可能误把聊天渠道加进白名单）。
         if (isChatChannel(channelId)) return NotificationParse.Ignore
+        if (MERGED_MESSAGE_PREFIX.containsMatchIn(text.orEmpty().trim())) {
+            return NotificationParse.Ignore
+        }
 
         // 先判断来源可不可信 —— 后面几条规则都取决于它
         val senderTrusted = isTrustedSender(title, senders) ||
