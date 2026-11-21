@@ -795,7 +795,12 @@ class LedgerRepository(context: Context) {
             stored.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
                 .ifEmpty { PaymentNotificationParser.DEFAULT_SENDERS }
         }
-        return raw.filterNot { name -> BANNED_SENDERS.any { it.equals(name, ignoreCase = true) } }
+        // 永远并入预置项：用户可能误删了「微信支付」，
+        // 删掉之后真实扣费通知就会被当成"来源不可信"而漏记（真机反馈）。
+        val merged = raw + PaymentNotificationParser.DEFAULT_SENDERS.filter { d ->
+            raw.none { it.equals(d, ignoreCase = true) }
+        }
+        return merged.filterNot { name -> BANNED_SENDERS.any { it.equals(name, ignoreCase = true) } }
     }
 
     /** @return true 表示新增成功；false 表示已存在、为空、或是不允许的 App 名 */

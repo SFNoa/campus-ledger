@@ -243,8 +243,8 @@ class PaymentNotificationParserTest {
 
     @Test
     fun `标题不在白名单但正文有平台措辞时仍然识别——第二道防线`() {
-        // 有些版本可能不在标题里写「微信支付」
-        val payment = parsed(wechat, "微信", "支付成功 ¥18.00 在 便利店消费")
+        // 微信现在要求标题可信（或强支付词），所以这条防线用支付宝验证
+        val payment = parsed(alipay, "服务提醒", "支付成功 ¥18.00 在 便利店消费")
         assertEquals(1800L, payment!!.amountCents)
         assertFalse(payment.isIncome)
     }
@@ -338,22 +338,16 @@ class PaymentNotificationParserTest {
     // ------------------------------------------------ 渠道白名单
 
     @Test
-    fun `渠道在白名单里时，标题再普通也照样解析`() {
-        // 有些版本的标题只写「服务通知」，但渠道是支付专用渠道 —— 渠道比标题硬
-        val result = PaymentNotificationParser.parse(
-            packageName = wechat,
-            title = "服务通知",
-            text = "12.00元",
-            senders = emptyList(),
-            channelId = "channel_id=2",
-            channels = listOf("channel_id=2"),
-        )
-        val payment = (result as? NotificationParse.Parsed)?.payment
-        assertEquals(1200L, payment!!.amountCents)
+    fun `渠道白名单不再参与判定——聊天和支付共用同一个渠道`() {
+        // 微信的聊天和支付都走 message_channel_new_id，渠道分不开它们。
+        // 所以判定只看标题和正文；渠道白名单不再影响结果。
         assertEquals(
-            "渠道可信但方向不明 → 标成待确认让用户核对",
-            ParsedPayment.Confidence.LOW,
-            payment.confidence,
+            NotificationParse.Ignore,
+            PaymentNotificationParser.parse(
+                wechat, "Ame", "我支付成功了，50 元转你了",
+                channelId = "message_channel_new_id",
+                channels = listOf("message_channel_new_id"),
+            ),
         )
     }
 
@@ -452,16 +446,12 @@ class PaymentNotificationParserTest {
     }
 
     @Test
-    fun `聊天渠道即使被用户误加进白名单，也还是忽略`() {
-        // 真机事故复现：诊断页那个「这个渠道也当成支付通知」被误点一次，
-        // 整个聊天渠道就成了"可信来源"，于是每条聊天都记成待确认。
+    fun `群聊合并消息的 N 条 前缀一律忽略`() {
         assertEquals(
             NotificationParse.Ignore,
             PaymentNotificationParser.parse(
-                wechat, friend, "[4条] Ame: 美味  Ame: 美味",
-                senders = PaymentNotificationParser.DEFAULT_SENDERS,
+                wechat, "微信支付", "[4条] Ame: 支付成功了 50 元",
                 channelId = "message_channel_new_id",
-                channels = listOf("message_channel_new_id"),
             ),
         )
     }
@@ -476,38 +466,24 @@ class PaymentNotificationParserTest {
     @Test
     fun `支付渠道的扣费通知，金额与方向齐全就直接入账`() {
         // 真机反馈：扣费通知明明读到了金额，却因为标题不在白名单而被降级成待确认
-        val payment = parsed(wechat, "服务通知", "已支付 18.50 元")
+        val payment = parsed(wechat, "微信支付", "已扣费￥18.50")
         assertEquals(1850L, payment!!.amountCents)
         assertEquals(ParsedPayment.Confidence.HIGH, payment.confidence)
     }
 
     @Test
-    fun `只有微信的聊天渠道 id 会被当成聊天，别的渠道不能误伤`() {
-        // 精确匹配：只有微信那个固定 id 算聊天
-        assertEquals(
-            NotificationParse.Ignore,
-            PaymentNotificationParser.parse(wechat, friend, "我支付成功了，50 元转你了", channelId = "message_channel_new_id"),
-        )
-        // 名字里带 message/msg 但其实是支付渠道的 → 必须照常解析
-        listOf("wechat_pay_message", "pay_msg_channel").forEach { id ->
-            val payment = (
-                PaymentNotificationParser.parse(
-                    wechat, "微信支付", "已支付 18.50 元", channelId = id,
-                ) as? NotificationParse.Parsed
-                )?.payment
-            assertEquals("渠道 $id 是支付渠道，不能被误杀", 1850L, payment?.amountCents)
-        }
+    fun `真实的已扣费通知照常识别——真机抓到的原文`() {
+        // 标题是「微信支付」，正文是「已扣费￥35.28」。
+        // 以前「已扣费」不在措辞表里、标题又被误判成不可信，于是被整条忽略。
+        val payment = (
+            PaymentNotificationParser.parse(
+                wechat, "微信支付", "已扣费￥35.28 微信支付：已扣费￥35.28",
+                channelId = "message_channel_new_id",
+            ) as? NotificationParse.Parsed
+            )?.payment
+        assertEquals(3528L, payment?.amountCents)
+        assertFalse("扣费是支出", payment!!.isIncome)
+        assertEquals(ParsedPayment.Confidence.HIGH, payment.confidence)
     }
 
-    @Test
-    fun `群聊合并消息的 N 条 前缀一律忽略`() {
-        // 微信群聊合并通知的正文以 [4条] 开头，这是硬证据
-        assertEquals(
-            NotificationParse.Ignore,
-            PaymentNotificationParser.parse(
-                wechat, "微信支付", "[4条] Ame: 支付成功了 50 元",
-                channelId = "some_pay_channel",
-            ),
-        )
-    }
 }

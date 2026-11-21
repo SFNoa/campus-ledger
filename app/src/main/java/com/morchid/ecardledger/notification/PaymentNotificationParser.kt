@@ -103,7 +103,7 @@ object PaymentNotificationParser {
      */
     private val PLATFORM_PHRASES = listOf(
         "支付成功", "付款成功", "已支付", "已付款", "实付款", "支付凭证", "交易成功", "扣款成功",
-        "已扣款", "消费成功", "收款到账", "已收款", "退款成功", "已退款", "微信支付凭证", "交易提醒",
+        "已扣款", "已扣费", "扣费", "消费成功", "收款到账", "已收款", "退款成功", "已退款", "微信支付凭证", "交易提醒",
         "退款到账", "退款", "已退", "退回", "原路退",
     )
 
@@ -191,6 +191,17 @@ object PaymentNotificationParser {
      */
     private val CHAT_CHANNEL_IDS = setOf("message_channel_new_id")
 
+    /**
+     * 微信里"聊天几乎不会出现"的强支付词。
+     *
+     * 微信的聊天和支付共用同一个渠道，标题是联系人昵称时（正常聊天）必须挡住；
+     * 但真实支付通知的标题偶尔也不是白名单里的字样（真机样本：「服务提醒 / 退款到账 19.90元」）。
+     * 这类正文只有支付系统会写，可以放心放行。
+     */
+    private val WECHAT_STRONG_PHRASES = listOf(
+        "已扣费", "扣费", "微信支付凭证", "退款到账", "已退款", "已支付", "收款到账",
+    )
+
     /** 微信群聊合并消息的铁证：正文以 `[4条]` 这种开头 */
     private val MERGED_MESSAGE_PREFIX = Regex("""^\[\d+\s*条\]""")
 
@@ -214,17 +225,19 @@ object PaymentNotificationParser {
         val body = listOfNotNull(title, text).joinToString(" ").trim()
         if (body.isEmpty()) return NotificationParse.Ignore
 
-        // 聊天消息一律不是钱 —— 在判断白名单**之前**就拦掉。
-        // 两个判据都很硬：微信聊天的固定渠道 id，或者群聊合并消息的 `[N条]` 前缀
-        // （聊天里也会出现金额、也会出现「支付成功」；用户还可能误把聊天渠道加进白名单）。
-        if (isChatChannel(channelId)) return NotificationParse.Ignore
+        // 群聊合并消息（正文以 `[4条]` 开头）一律不是钱。
+        // ⚠️ 不能按渠道过滤聊天：微信的 `message_channel_new_id` 里既有聊天也有支付
+        // （真机样本：「标题：微信支付 / 正文：已扣费￥35.28」就走这个渠道），
+        // 按渠道卡会把真实扣费一起误杀。
         if (MERGED_MESSAGE_PREFIX.containsMatchIn(text.orEmpty().trim())) {
             return NotificationParse.Ignore
         }
 
         // 先判断来源可不可信 —— 后面几条规则都取决于它
-        val senderTrusted = isTrustedSender(title, senders) ||
-            isTrustedChannel(channelId, channels)
+        // 只认标题。渠道白名单在这里**故意不用**：
+        // 微信的聊天和支付共用 `message_channel_new_id`，一旦把渠道加进白名单，
+        // 整个聊天渠道的消息都会变成"可信来源"，每条聊天都记成一笔待确认（真机踩过）。
+        val senderTrusted = isTrustedSender(title, senders)
         val platformPhrase = PLATFORM_PHRASES.any { body.contains(it) }
 
         // 通知类型词：不管来源多可信都不是钱（支付宝会在「支付宝」标题下发登录提醒）
@@ -247,9 +260,19 @@ object PaymentNotificationParser {
             )
         }
 
-        // **发送方优先的硬门槛**：标题不是支付发送方、渠道也不在白名单、正文也没有平台措辞
-        // → 不是支付，直接忽略。聊天消息三关都过不了，在这里被剔除。
+        // **发送方优先的硬门槛**：标题不是支付发送方、正文也没有平台措辞 → 直接忽略。
         if (!senderTrusted && !platformPhrase) return NotificationParse.Ignore
+
+        // 微信额外加一道：**标题必须可信**。
+        // 微信的聊天和支付共用 `message_channel_new_id`，渠道分不开；而聊天里也会写
+        // 「我支付成功了，50 元转你了」，正文措辞同样不可靠。
+        // 唯一稳的判据是标题：聊天是联系人昵称，支付是「微信支付」这类固定字样。
+        // 支付宝没有聊天场景，不受这条限制（它的支付通知标题很杂）。
+        if (channel == AccountType.WECHAT && !senderTrusted &&
+            WECHAT_STRONG_PHRASES.none { body.contains(it) }
+        ) {
+            return NotificationParse.Ignore
+        }
 
         // 只要发送方可信、**或**命中平台措辞，就允许「N 元」这种写法。
         // 真机反馈：支付宝支出、微信退款常写成「12.00元」而不带 ¥ 符号，
@@ -370,7 +393,7 @@ object PaymentNotificationParser {
     )
 
     private val EXPENSE_KEYWORDS = listOf(
-        "支付成功", "付款成功", "已支付", "支出", "消费", "扣款", "转出",
+        "支付成功", "付款成功", "已支付", "支出", "消费", "扣款", "扣费", "转出",
         "付款", "已付", "支付",
     )
 
