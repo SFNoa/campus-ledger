@@ -1,4 +1,4 @@
-﻿package com.morchid.ecardledger.notification
+package com.morchid.ecardledger.notification
 
 import android.app.Notification
 import android.content.ComponentName
@@ -172,6 +172,29 @@ class PaymentNotificationService : NotificationListenerService() {
                 verdict = "已记账"
                 reason = (if (payment.isIncome) "收入 " else "支出 ") +
                     (payment.amountCents / 100.0) + " 元 · " + payment.merchant
+            }
+
+            // 合并通知（[N条] 摘要）里有多笔支付 → 逐笔入账，orderId 加序号区分
+            is NotificationParse.ParsedMany -> {
+                var count = 0
+                result.payments.forEachIndexed { i, payment ->
+                    val low = payment.confidence == ParsedPayment.Confidence.LOW
+                    val inserted = repository.addNotificationEntry(
+                        channel = payment.accountType,
+                        amountCents = payment.amountCents,
+                        isIncome = payment.isIncome,
+                        merchant = payment.merchant,
+                        epochMillis = sbn.postTime,
+                        orderId = "$orderId-$i",
+                        rawText = payment.rawText,
+                        needsReview = low,
+                        note = if (low) "收支方向未确认，请核对" else "",
+                    )
+                    if (inserted) count++
+                }
+                Log.i(TAG, "合并通知入库 $count/${result.payments.size}")
+                verdict = "已记账"
+                reason = "合并通知，共 ${result.payments.size} 笔"
             }
         }
 

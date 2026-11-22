@@ -987,6 +987,28 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                     },
                 )
             }
+
+            is NotificationParse.ParsedMany -> {
+                var count = 0
+                result.payments.forEachIndexed { i, payment ->
+                    val inserted = repo.addNotificationEntry(
+                        channel = payment.accountType,
+                        amountCents = payment.amountCents,
+                        isIncome = payment.isIncome,
+                        merchant = payment.merchant,
+                        epochMillis = now,
+                        orderId = "sim-$now-$i",
+                        rawText = payment.rawText,
+                        needsReview = payment.confidence == ParsedPayment.Confidence.LOW,
+                        note = "自检生成（合并通知）",
+                    )
+                    if (inserted) count++
+                }
+                refresh()
+                _state.value = _state.value.copy(
+                    message = "自检成功：合并通知共 ${result.payments.size} 笔，记入 $count 笔",
+                )
+            }
         }
     }
 

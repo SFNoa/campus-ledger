@@ -38,6 +38,14 @@ sealed interface NotificationParse {
 
     /** 认出来了 */
     data class Parsed(val payment: ParsedPayment) : NotificationParse
+
+    /**
+     * 一条通知里有多笔支付。
+     *
+     * 微信会把多条支付通知合并成一条 `[3条]` 摘要（真机反馈：只记了第一笔，
+     * 后面带 `[3条]` 的全被丢了）。这种要拆开逐笔入账，不能只取第一笔。
+     */
+    data class ParsedMany(val payments: List<ParsedPayment>) : NotificationParse
 }
 
 /**
@@ -225,12 +233,12 @@ object PaymentNotificationParser {
         val body = listOfNotNull(title, text).joinToString(" ").trim()
         if (body.isEmpty()) return NotificationParse.Ignore
 
-        // 群聊合并消息（正文以 `[4条]` 开头）一律不是钱。
-        // ⚠️ 不能按渠道过滤聊天：微信的 `message_channel_new_id` 里既有聊天也有支付
-        // （真机样本：「标题：微信支付 / 正文：已扣费￥35.28」就走这个渠道），
-        // 按渠道卡会把真实扣费一起误杀。
+        // 合并通知（正文以 `[N条]` 开头）：微信会把**多条支付通知**合成一条摘要，
+        // 里面可能有好几笔钱。不能整条忽略（那会漏记），要拆开逐笔解析。
+        // ⚠️ 也不能按渠道过滤聊天：微信的 `message_channel_new_id` 里既有聊天也有支付
+        // （真机样本：「标题：微信支付 / 正文：已扣费￥35.28」就走这个渠道）。
         if (MERGED_MESSAGE_PREFIX.containsMatchIn(text.orEmpty().trim())) {
-            return NotificationParse.Ignore
+            return parseMerged(channel, title, text.orEmpty(), senders)
         }
 
         // 先判断来源可不可信 —— 后面几条规则都取决于它
@@ -274,44 +282,109 @@ object PaymentNotificationParser {
             return NotificationParse.Ignore
         }
 
-        // 只要发送方可信、**或**命中平台措辞，就允许「N 元」这种写法。
-        // 真机反馈：支付宝支出、微信退款常写成「12.00元」而不带 ¥ 符号，
-        // 老规则在这种通知上认不出金额，全落成了待确认。
-        // 来源可信时再放宽一档：允许正文里孤零零一个「12.00」（有些版本真就这么写）。
-        val amountCents = extractAmountCents(
-            // 先剔掉优惠金额，否则「已优惠 2.00 元，实际支付 18.50 元」会记成 2.00
-            stripDiscountAmounts(body),
-            allowWeakPatterns = true,
-            // 命中支付措辞时也允许「正文里一个 18.50」这种写法
-            allowBareNumber = senderTrusted || platformPhrase,
-        )
-
-        if (amountCents == null || amountCents <= 0L) {
+        val payment = buildPayment(channel, body, senderTrusted)
+        if (payment == null) {
             return NotificationParse.NeedsReview(
                 accountType = channel,
                 rawText = body,
                 reason = "没能自动识别金额，需要你手动补上",
             )
         }
+        return NotificationParse.Parsed(payment)
+    }
 
-        val direction = detectDirection(body)
-        // 什么时候算"确定收支"（直接入账），什么时候降级成"待确认"：
-        //
-        // 聊天渠道已经在上面被整个排除了，所以到这里还能剩下来的通知都不是聊天。
-        // 这种情况下「金额 + 方向 + 支付措辞」三样齐了就是确定的收支，不该再打扰用户去核对。
-        // 真机反馈：微信/支付宝的扣费通知金额明明读到了，却全部落在待确认里
-        // （因为标题不是白名单里的发送方，被降级了）。
-        val confident = direction != null
-        return NotificationParse.Parsed(
-            ParsedPayment(
-                accountType = channel,
-                amountCents = amountCents,
-                isIncome = direction == true,
-                merchant = extractMerchant(body, channel),
-                rawText = body,
-                confidence = if (confident) ParsedPayment.Confidence.HIGH else ParsedPayment.Confidence.LOW,
-            ),
+    /**
+     * 从一段已经通过来源/措辞门槛的文本里提取一笔支付。
+     * 金额认不出返回 null（单条路径会落成待确认，合并路径会跳过这一段）。
+     */
+    private fun buildPayment(
+        channel: AccountType,
+        body: String,
+        senderTrusted: Boolean,
+    ): ParsedPayment? {
+        val platformPhrase = PLATFORM_PHRASES.any { body.contains(it) }
+        val amountCents = extractAmountCents(
+            // 先剔掉优惠金额，否则「已优惠 2.00 元，实际支付 18.50 元」会记成 2.00
+            stripDiscountAmounts(body),
+            allowWeakPatterns = true,
+            allowBareNumber = senderTrusted || platformPhrase,
         )
+        if (amountCents == null || amountCents <= 0L) return null
+        val direction = detectDirection(body)
+        // 能走到这里的都不是聊天（聊天在来源门槛就被挡了）。
+        // 金额 + 方向齐全就是确定收支，直接入账，不再降级成待确认。
+        return ParsedPayment(
+            accountType = channel,
+            amountCents = amountCents,
+            isIncome = direction == true,
+            merchant = extractMerchant(body, channel),
+            rawText = body,
+            confidence = if (direction != null) ParsedPayment.Confidence.HIGH else ParsedPayment.Confidence.LOW,
+        )
+    }
+
+    /**
+     * 解析合并通知（`[N条]` 摘要）：拆成多段，逐笔提取。
+     *
+     * 微信的聊天合并和支付合并都长这样，靠标题区分：
+     * 标题是「微信支付」这类可信发送方 → 支付合并，拆开入账；
+     * 标题是联系人昵称又没有强支付词 → 聊天合并，忽略。
+     */
+    private fun parseMerged(
+        channel: AccountType,
+        title: String?,
+        text: String,
+        senders: Collection<String>,
+    ): NotificationParse {
+        val senderTrusted = isTrustedSender(title, senders)
+        if (channel == AccountType.WECHAT && !senderTrusted &&
+            WECHAT_STRONG_PHRASES.none { text.contains(it) }
+        ) {
+            return NotificationParse.Ignore
+        }
+        val payments = splitMerged(text, senders).mapNotNull { seg ->
+            val body = listOfNotNull(title, seg).joinToString(" ").trim()
+            buildPayment(channel, body, senderTrusted)
+        }
+        return when {
+            payments.isEmpty() -> NotificationParse.Ignore
+            payments.size == 1 -> NotificationParse.Parsed(payments.first())
+            else -> NotificationParse.ParsedMany(payments)
+        }
+    }
+
+    /**
+     * 把合并通知的正文拆成"每笔一段"。
+     *
+     * 优先按发送方名切（微信合并通知每条都重复发送方，如「微信支付：已扣费￥X」）；
+     * 切不开就按金额切兜底 —— 方向词（已扣费/收款到账…）在金额前面，会随段一起带上。
+     */
+    private fun splitMerged(text: String, senders: Collection<String>): List<String> {
+        val stripped = MERGED_MESSAGE_PREFIX.replace(text.trim(), "").trim()
+        if (stripped.isEmpty()) return emptyList()
+
+        val senderAlt = senders.filter { it.isNotBlank() }.joinToString("|") { Regex.escape(it) }
+        if (senderAlt.isNotEmpty()) {
+            val bySender = stripped.split(Regex("(?:$senderAlt)\\s*[：:]?\\s*"))
+                .map { it.trim() }.filter { it.isNotEmpty() }
+            if (bySender.size > 1) return bySender
+        }
+
+        val amounts = STRONG_AMOUNT_PATTERNS
+            .flatMap { p -> p.findAll(stripped).toList() }
+            .distinctBy { it.range.first }
+            .sortedBy { it.range.first }
+        if (amounts.size <= 1) return listOf(stripped)
+        val segs = mutableListOf<String>()
+        var prevEnd = 0
+        for (m in amounts) {
+            val end = m.range.last + 1
+            if (end > prevEnd) {
+                segs += stripped.substring(prevEnd, end).trim()
+                prevEnd = end
+            }
+        }
+        return segs.filter { it.isNotEmpty() }
     }
 
     // ------------------------------------------------------------ 内部实现

@@ -446,14 +446,14 @@ class PaymentNotificationParserTest {
     }
 
     @Test
-    fun `群聊合并消息的 N 条 前缀一律忽略`() {
-        assertEquals(
-            NotificationParse.Ignore,
-            PaymentNotificationParser.parse(
-                wechat, "微信支付", "[4条] Ame: 支付成功了 50 元",
-                channelId = "message_channel_new_id",
-            ),
+    fun `可信标题的合并通知不再被当成聊天丢掉`() {
+        // 以前 [N条] 一律忽略，把真实支付的合并摘要也丢了（真机反馈）。
+        // 现在标题可信就要拆开入账，而不是整条忽略。
+        val result = PaymentNotificationParser.parse(
+            wechat, "微信支付", "[2条]微信支付：已扣费￥5.00 微信支付：已扣费￥6.00",
+            channelId = "message_channel_new_id",
         )
+        assertTrue(result is NotificationParse.ParsedMany || result is NotificationParse.Parsed)
     }
 
     @Test
@@ -484,6 +484,48 @@ class PaymentNotificationParserTest {
         assertEquals(3528L, payment?.amountCents)
         assertFalse("扣费是支出", payment!!.isIncome)
         assertEquals(ParsedPayment.Confidence.HIGH, payment.confidence)
+    }
+
+
+    // ------------------------------------------------------------ 合并通知（[N条]）
+
+    @Test
+    fun `微信合并的多笔扣费要逐笔拆出来`() {
+        // 真机反馈：只记了第一笔，后面带 [3条] 的全被丢了。
+        // 微信把多条支付合成一条摘要，每条都重复发送方名。
+        val result = PaymentNotificationParser.parse(
+            wechat, "微信支付",
+            "[3条]微信支付：已扣费￥35.28 微信支付：已扣费￥12.00 微信支付：已扣费￥8.50",
+        )
+        val many = result as? NotificationParse.ParsedMany
+        assertTrue("应当拆成多笔", many != null)
+        assertEquals(listOf(3528L, 1200L, 850L), many!!.payments.map { it.amountCents })
+        assertTrue("扣费都是支出", many.payments.all { !it.isIncome })
+    }
+
+    @Test
+    fun `合并通知不重复发送方名时按金额拆`() {
+        val result = PaymentNotificationParser.parse(
+            wechat, "微信支付", "[2条]已扣费￥10.00 已扣费￥20.00",
+        )
+        val many = result as? NotificationParse.ParsedMany
+        assertTrue(many != null)
+        assertEquals(listOf(1000L, 2000L), many!!.payments.map { it.amountCents })
+    }
+
+    @Test
+    fun `合并通知只有一笔时按单笔处理`() {
+        val payment = parsed(wechat, "微信支付", "[1条]微信支付：已扣费￥6.66")
+        assertEquals(666L, payment?.amountCents)
+    }
+
+    @Test
+    fun `聊天的合并通知仍然忽略`() {
+        // 标题是联系人昵称、没有强支付词 → 是聊天合并，不是钱
+        assertEquals(
+            NotificationParse.Ignore,
+            PaymentNotificationParser.parse(wechat, friend, "[3条]张三: 美味 张三: 醋 张三: 好吃"),
+        )
     }
 
 }
