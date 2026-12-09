@@ -528,4 +528,171 @@ class PaymentNotificationParserTest {
         )
     }
 
+    @Test
+    fun `单条通知升级为合并通知时第一笔指纹一致不重复，同分钟两笔同金额指纹不同不漏记`() {
+        val t = 1_790_000_000_000L
+        val single = (PaymentNotificationParser.parse(wechat, "微信支付", "已扣费￥10.00")
+            as NotificationParse.Parsed).payment
+        val merged = (PaymentNotificationParser.parse(
+            wechat, "微信支付",
+            "[2条]微信支付：已扣费￥10.00 微信支付：已扣费￥20.00",
+        ) as NotificationParse.ParsedMany).payments
+
+        val singleId = PaymentNotificationService.paymentFingerprint(wechat, single, t, 0)
+        val mergedFirstId = PaymentNotificationService.paymentFingerprint(wechat, merged[0], t + 10_000L, 0)
+        val mergedSecondId = PaymentNotificationService.paymentFingerprint(wechat, merged[1], t + 10_000L, 0)
+
+        assertEquals("单条升级为合并通知时，第一笔必须算出相同的 orderId 才能去重", singleId, mergedFirstId)
+        assertTrue("第二笔必须有不同 orderId", singleId != mergedSecondId)
+
+        val duplicateFirst = PaymentNotificationService.paymentFingerprint(wechat, single, t + 10_000L, 0)
+        val duplicateSecond = PaymentNotificationService.paymentFingerprint(wechat, single, t + 10_000L, 1)
+        assertTrue("同分钟连续两笔同金额（occurrenceIndex 0 vs 1）不能互相吞掉", duplicateFirst != duplicateSecond)
+    }
+
+    @Test
+    fun `微信开通自动续费等非交易服务通知直接忽略，不生成待确认；但真正自动续费扣款仍正常记账`() {
+        assertEquals(
+            NotificationParse.Ignore,
+            parse(wechat, "微信支付", "你已开通一项自动续费服务"),
+        )
+        assertEquals(
+            NotificationParse.Ignore,
+            parse(wechat, "微信支付", "已开通免密支付"),
+        )
+        val billed = parsed(wechat, "微信支付", "自动续费扣款成功 ¥15.00")
+        assertEquals(1500L, billed?.amountCents)
+        assertFalse(billed!!.isIncome)
+    }
+
+    @Test
+    fun `合并通知的EXTRA_TEXT与EXTRA_BIG_TEXT和tickerText镜像重复时只拆出一笔，绝不重复入账`() {
+        val body = PaymentNotificationService.extractNotificationBody(
+            title = "微信支付",
+            text = "[2条]微信支付：已支付¥49.90",
+            bigText = "微信支付：已支付¥49.90",
+            subText = null,
+            infoText = null,
+            summaryText = null,
+            textLines = emptyList(),
+            tickerText = "微信支付：已支付¥49.90",
+        )
+        val result = PaymentNotificationParser.parse(wechat, "微信支付", body)
+        assertTrue("镜像重复的合并通知只能解析为单笔 Parsed，实得：$result (body=$body)", result is NotificationParse.Parsed)
+        assertEquals(4990L, (result as NotificationParse.Parsed).payment.amountCents)
+    }
+
+    @Test
+    fun `合并通知展开bigText包含开通续费和49_90扣款两行时只拆出49_90一笔`() {
+        val body = PaymentNotificationService.extractNotificationBody(
+            title = "微信支付",
+            text = "[2条]微信支付：已支付¥49.90",
+            bigText = "微信支付：你已开通一项自动续费服务\n微信支付：已支付¥49.90",
+            subText = null,
+            infoText = null,
+            summaryText = null,
+            textLines = emptyList(),
+            tickerText = "微信支付：已支付¥49.90",
+        )
+        val result = PaymentNotificationParser.parse(wechat, "微信支付", body)
+        assertTrue("只能提取出 49.90 一笔，实得：$result (body=$body)", result is NotificationParse.Parsed)
+        assertEquals(4990L, (result as NotificationParse.Parsed).payment.amountCents)
+    }
+
+    @Test
+    fun `真正包含两笔不同金额的InboxStyle合并通知仍完整拆出两笔`() {
+        val body = PaymentNotificationService.extractNotificationBody(
+            title = "微信支付",
+            text = "[2条]微信支付：已扣费￥6.00",
+            bigText = null,
+            subText = null,
+            infoText = null,
+            summaryText = null,
+            textLines = listOf("微信支付：已扣费￥5.00", "微信支付：已扣费￥6.00"),
+            tickerText = "微信支付：已扣费￥6.00",
+        )
+        val result = PaymentNotificationParser.parse(wechat, "微信支付", body) as? NotificationParse.ParsedMany
+        assertTrue("两笔真实交易应拆为 ParsedMany", result != null)
+        assertEquals(listOf(500L, 600L), result!!.payments.map { it.amountCents })
+    }
+
+    @Test
+    fun `支付宝收转账、发转账与收红包通知正确识别方向与商户，微信普通聊天提到向你转账仍忽略`() {
+        val incomingTransfer = parsed(alipay, "支付宝", "张三向你转账10.00元，已存入余额")
+        assertTrue("收到转账必须是收入", incomingTransfer!!.isIncome)
+        assertEquals(1000L, incomingTransfer.amountCents)
+        assertEquals("张三", incomingTransfer.merchant)
+
+        val outgoingTransfer = parsed(alipay, "支付宝", "转账成功，你向李四转账20.00元")
+        assertFalse("向他人转账必须是支出", outgoingTransfer!!.isIncome)
+        assertEquals(2000L, outgoingTransfer.amountCents)
+        assertEquals("李四", outgoingTransfer.merchant)
+
+        val incomingRedPacket = parsed(alipay, "支付宝", "你领取了王五的红包8.88元，已存入余额")
+        assertTrue("收到红包必须是收入", incomingRedPacket!!.isIncome)
+        assertEquals(888L, incomingRedPacket.amountCents)
+        assertEquals("王五", incomingRedPacket.merchant)
+
+        assertEquals(
+            "微信聊天里说向你转账绝不能误记账",
+            NotificationParse.Ignore,
+            parse(wechat, friend, "我刚向你转账10.00元"),
+        )
+    }
+
+    @Test
+    fun `无障碍开启时仅对实时已识别支付通知短延迟礼让，未开启或历史补拉或待确认不延迟`() {
+        val now = 1_790_000_000_000L
+        assertTrue(
+            "无障碍已连接且实时通知到达应延迟礼让",
+            PaymentNotificationService.shouldDeferForAccessibility(
+                accessibilityConnected = true,
+                accessibilityCaptureEnabled = true,
+                postTimeMillis = now - 500L,
+                nowMillis = now,
+                isNeedsReview = false,
+            ),
+        )
+        assertFalse(
+            "无障碍未连接时不礼让",
+            PaymentNotificationService.shouldDeferForAccessibility(
+                accessibilityConnected = false,
+                accessibilityCaptureEnabled = true,
+                postTimeMillis = now - 500L,
+                nowMillis = now,
+                isNeedsReview = false,
+            ),
+        )
+        assertFalse(
+            "应用内无障碍读取开关关闭时不礼让",
+            PaymentNotificationService.shouldDeferForAccessibility(
+                accessibilityConnected = true,
+                accessibilityCaptureEnabled = false,
+                postTimeMillis = now - 500L,
+                nowMillis = now,
+                isNeedsReview = false,
+            ),
+        )
+        assertFalse(
+            "服务重连时补拉的历史旧通知不延迟",
+            PaymentNotificationService.shouldDeferForAccessibility(
+                accessibilityConnected = true,
+                accessibilityCaptureEnabled = true,
+                postTimeMillis = now - 60_000L,
+                nowMillis = now,
+                isNeedsReview = false,
+            ),
+        )
+        assertFalse(
+            "0元待确认通知不延迟",
+            PaymentNotificationService.shouldDeferForAccessibility(
+                accessibilityConnected = true,
+                accessibilityCaptureEnabled = true,
+                postTimeMillis = now - 500L,
+                nowMillis = now,
+                isNeedsReview = true,
+            ),
+        )
+    }
+
 }

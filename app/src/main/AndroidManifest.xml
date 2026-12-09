@@ -1,8 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 用于一键弹出系统「忽略电池优化」确认框，避免用户到全量应用列表里手动翻找 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 可选增强（免密方案 3 方式 A）：仅在免密支付通知缺少商户名那一瞬间单点查询前台消费 App，平时 0 监听 0 耗电 -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- 允许按包名把单个前台/通知应用包名解析为可读中文名称（不申请 QUERY_ALL_PACKAGES） -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -21,6 +36,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
 
             <!--
               账单导入：让本 App 出现在「打开方式 / 分享」里。
@@ -76,6 +94,24 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!--
+          无障碍支付页读取服务（可选增强）：
+           - 仅监听微信、支付宝（见 @xml/payment_accessibility_service 的 packageNames）
+           - 只读不操作（canPerformGestures="false"），纯静默补全商户名与付款方式（写入备注）
+        -->
+        <service
+            android:name=".accessibility.PaymentAccessibilityService"
+            android:label="@string/accessibility_service_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/payment_accessibility_service" />
         </service>
     </application>
 

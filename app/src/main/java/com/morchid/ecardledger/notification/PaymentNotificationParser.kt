@@ -113,6 +113,7 @@ object PaymentNotificationParser {
         "支付成功", "付款成功", "已支付", "已付款", "实付款", "支付凭证", "交易成功", "扣款成功",
         "已扣款", "已扣费", "扣费", "消费成功", "收款到账", "已收款", "退款成功", "已退款", "微信支付凭证", "交易提醒",
         "退款到账", "退款", "已退", "退回", "原路退",
+        "转账成功", "向你转账", "给你转账", "收到一笔", "收到转账", "已存入余额", "已存入零钱", "红包已存入",
     )
 
     /** 微信系统生成的、但**不带金额**的标记（红包/转账通知就是这样） */
@@ -126,6 +127,27 @@ object PaymentNotificationParser {
      */
     private val IGNORE_ALWAYS = listOf(
         "余额提醒", "账单提醒", "还款提醒", "安全提醒", "登录提醒", "身份验证", "验证码",
+    )
+
+    /**
+     * 非交易类服务状态通知（如「微信支付 你已开通一项自动续费服务」）。
+     * 标题虽然是可信的「微信支付」，但本身不涉及扣款；仅在无金额时忽略，
+     * 避免把「自动续费扣款成功 ¥15.00」这类真正扣款误杀。
+     */
+    private val NON_TRANSACTION_SERVICE_PHRASES = listOf(
+        "自动续费服务",
+        "开通一项自动续费",
+        "开通自动续费",
+        "关闭自动续费",
+        "取消自动续费",
+        "已开通免密",
+        "免密支付已开通",
+        "已关闭免密",
+        "签约成功",
+        "解约成功",
+        "开通服务",
+        "关闭服务",
+        "授权成功",
     )
 
     /**
@@ -171,6 +193,8 @@ object PaymentNotificationParser {
     // ------------------------------------------------------------ 商户
 
     private val MERCHANT_PATTERNS = listOf(
+        Regex("""([^\s，,。:：]{1,24}?)\s*(?:向你|给你)转账"""),
+        Regex("""领取了\s*([^\s，,。:：]{1,24}?)\s*的红包"""),
         Regex("""向\s*[「“"']?([^「」“”"',，。;；]{1,30}?)[」”"']?\s*(?:付款|支付|转账)"""),
         Regex("""在\s*[「“"']?([^「”"',，。;；]{1,30}?)[」”"']?\s*(?:消费|付款|支付)"""),
         Regex("""[「“]([^」”]{1,30})[」”]\s*(?:付款|支付|消费)"""),
@@ -189,17 +213,6 @@ object PaymentNotificationParser {
     }
 
     /**
-     * 聊天类通知渠道的**精确**渠道 id。
-     *
-     * 微信把聊天消息放在 `message_channel_new_id` 里，支付通知走的是别的渠道。
-     *
-     * ⚠️ 这里必须精确匹配，不能用 contains("message"/"msg"/"chat")：
-     * 那样会把名字里带这些词的**支付渠道**一起误杀，表现为"支付通知被直接忽略"
-     * （真机反馈）。渠道 id 是稳定标识，精确比对足够用。
-     */
-    private val CHAT_CHANNEL_IDS = setOf("message_channel_new_id")
-
-    /**
      * 微信里"聊天几乎不会出现"的强支付词。
      *
      * 微信的聊天和支付共用同一个渠道，标题是联系人昵称时（正常聊天）必须挡住；
@@ -212,9 +225,6 @@ object PaymentNotificationParser {
 
     /** 微信群聊合并消息的铁证：正文以 `[4条]` 这种开头 */
     private val MERGED_MESSAGE_PREFIX = Regex("""^\[\d+\s*条\]""")
-
-    private fun isChatChannel(channelId: String?): Boolean =
-        channelId.orEmpty().trim().lowercase() in CHAT_CHANNEL_IDS
 
     // ------------------------------------------------------------ 入口
 
@@ -250,6 +260,13 @@ object PaymentNotificationParser {
 
         // 通知类型词：不管来源多可信都不是钱（支付宝会在「支付宝」标题下发登录提醒）
         if (IGNORE_ALWAYS.any { body.contains(it) }) return NotificationParse.Ignore
+
+        // 开通/关闭自动续费、免密签约等非交易服务提醒：无金额时直接忽略，绝不生成 0 元待确认
+        if (NON_TRANSACTION_SERVICE_PHRASES.any { body.contains(it) } &&
+            extractAmountCents(stripDiscountAmounts(body), allowWeakPatterns = true, allowBareNumber = true) == null
+        ) {
+            return NotificationParse.Ignore
+        }
 
         // 忽略词**只在来源不可信时生效**：它们是用来挡聊天/广告的。
         // 真机反馈：微信支付的通知里常写「已优惠 ¥1.00」，老规则命中「优惠」把整条通知丢了，
@@ -463,11 +480,12 @@ object PaymentNotificationParser {
 
     private val INCOME_KEYWORDS = listOf(
         "收款", "到账", "已收", "收入", "退款", "退回", "转入", "收到",
+        "向你转账", "给你转账", "已存入零钱", "已存入余额", "红包已存入", "领取了",
     )
 
     private val EXPENSE_KEYWORDS = listOf(
         "支付成功", "付款成功", "已支付", "支出", "消费", "扣款", "扣费", "转出",
-        "付款", "已付", "支付",
+        "付款", "已付", "支付", "转账成功", "转账给",
     )
 
     internal fun extractMerchant(text: String, channel: AccountType): String {

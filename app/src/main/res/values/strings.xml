@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">我的账本</string>
-    <string name="notification_service_label">支付通知自动记账</string>
+    <string name="notification_service_label">我的账本（支付通知记账）</string>
+    <string name="accessibility_service_label">我的账本（支付页自动记账）</string>
+    <string name="accessibility_service_description">仅读取微信/支付宝的支付确认、支付成功、红包与账单详情页，在本地静默补全商户名与付款方式（写入备注）；不读聊天与密码框、不模拟点击、不联网上传。</string>
+    <string name="shortcut_quick_add_short">快速记一笔</string>
+    <string name="shortcut_quick_add_long">打开我的账本快速手动记一笔</string>
 </resources>
