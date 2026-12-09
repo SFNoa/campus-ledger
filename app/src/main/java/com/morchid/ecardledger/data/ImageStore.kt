@@ -3,6 +3,8 @@ package com.morchid.ecardledger.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Log
 import java.io.File
@@ -34,11 +36,23 @@ object ImageStore {
         ref.removePrefix("file:").takeIf { ref.startsWith("file:") }
 
     /**
-     * 把用户选的图片收进 App 私有目录。
+     * 把用户选的图片收进 App 私有目录：
+     * - 自动读取并应用 EXIF 方向旋转（修复手机竖拍照片横倒）；
+     * - 降采样并限制长边 ≤ 1600px 重编码为 JPEG，避免原图 OOM。
      * @return `file:` 引用；失败返回 null
      */
     fun importFromUri(context: Context, uri: Uri, prefix: String): String? = runCatching {
-        val dir = File(context.filesDir, "images").apply { mkdirs() }
+        val dir = imagesDir(context).apply { mkdirs() }
+        // 读取 EXIF 方向（API 24+ 原生支持 InputStream，无需额外依赖）
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+
         // 先量一下尺寸，决定采样率 —— 直接读原图在 8000px 的照片上必 OOM
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use {
@@ -49,18 +63,96 @@ object ImageStore {
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, MAX_IMPORT_EDGE)
         }
-        val bitmap = context.contentResolver.openInputStream(uri)?.use {
+        val decoded = context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, options)
         } ?: return null
 
+        val oriented = applyExifOrientation(decoded, orientation)
+        if (oriented !== decoded) decoded.recycle()
+
         // 再把长边压到 1600（inSampleSize 只能按 2 的幂降，可能还偏大）
-        val scaled = scaleDown(bitmap, MAX_IMPORT_EDGE)
+        val scaled = scaleDown(oriented, MAX_IMPORT_EDGE)
         val target = File(dir, "$prefix-${System.currentTimeMillis()}.jpg")
         FileOutputStream(target).use { scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
-        if (scaled !== bitmap) bitmap.recycle()
+        if (scaled !== oriented) oriented.recycle()
         scaled.recycle()
         "file:${target.absolutePath}"
     }.getOrNull()
+
+    /**
+     * 安全删除单个不再使用的 `file:` 图片并清理内存缓存。
+     * 仅允许删除 App 私有 `filesDir/images/` 目录下的文件，绝不越界或删除 `asset:`。
+     */
+    fun deleteRef(context: Context, ref: String): Boolean {
+        val path = filePath(ref.trim()) ?: return false
+        evictCache(ref.trim())
+        return runCatching {
+            val dir = imagesDir(context).canonicalFile
+            val target = File(path).canonicalFile
+            val insideImagesDir = target.parentFile == dir
+            insideImagesDir && target.isFile && target.delete()
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 清理 `filesDir/images/` 中已不被头像或轮换图引用的孤儿旧图片文件。
+     * @return 实际删除的文件数
+     */
+    fun pruneOrphans(context: Context, activeRefs: Collection<String>): Int = runCatching {
+        val dir = imagesDir(context)
+        if (!dir.isDirectory) return 0
+        val keepPaths = activeRefs.mapNotNull { filePath(it.trim()) }
+            .mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
+            .toSet()
+        var removed = 0
+        dir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val canon = runCatching { file.canonicalPath }.getOrNull() ?: return@forEach
+            if (canon !in keepPaths) {
+                evictCache("file:$canon")
+                evictCache("file:${file.absolutePath}")
+                if (file.delete()) removed++
+            }
+        }
+        removed
+    }.getOrDefault(0)
+
+    internal fun imagesDir(context: Context): File = File(context.filesDir, "images")
+
+    private fun evictCache(ref: String) {
+        synchronized(cache) {
+            val it = cache.entries.iterator()
+            while (it.hasNext()) {
+                if (it.next().key.startsWith("$ref@")) it.remove()
+            }
+        }
+    }
+
+    /** 按 EXIF 方向构造旋转/镜像矩阵；方向正常或未知时返回 null（零拷贝） */
+    internal fun exifMatrixFor(orientation: Int): Matrix? = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> Matrix().apply { postRotate(90f) }
+        ExifInterface.ORIENTATION_ROTATE_180 -> Matrix().apply { postRotate(180f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> Matrix().apply { postRotate(270f) }
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Matrix().apply { postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> Matrix().apply { postScale(1f, -1f) }
+        ExifInterface.ORIENTATION_TRANSPOSE -> Matrix().apply {
+            postRotate(90f)
+            postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_TRANSVERSE -> Matrix().apply {
+            postRotate(270f)
+            postScale(-1f, 1f)
+        }
+        else -> null
+    }
+
+    /** 将 EXIF 方向旋转直接烘焙到像素中，返回摆正后的位图（若无需旋转则原样返回） */
+    internal fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = exifMatrixFor(orientation) ?: return bitmap
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
+    }
 
     /**
      * 解码结果缓存。

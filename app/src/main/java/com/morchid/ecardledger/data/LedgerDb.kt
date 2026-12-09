@@ -15,6 +15,24 @@ import android.database.sqlite.SQLiteOpenHelper
  */
 class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
+    init {
+        // 开启 WAL：允许并发读写，降低前台同步与后台通知监听同时写库触发 database locked 的概率
+        runCatching { setWriteAheadLoggingEnabled(true) }
+    }
+
+    /** 把批量写入包进单个 SQLite 事务，避免逐条刷盘并保证原子性 */
+    fun <T> inTransaction(block: () -> T): T {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val result = block()
+            db.setTransactionSuccessful()
+            result
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -37,7 +55,8 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
                 source            TEXT    NOT NULL DEFAULT 'SYNC',
                 is_transfer       INTEGER NOT NULL DEFAULT 0,
                 transfer_group_id TEXT,
-                raw_text          TEXT    NOT NULL DEFAULT ''
+                raw_text          TEXT    NOT NULL DEFAULT '',
+                tags              TEXT    NOT NULL DEFAULT ''
             )
             """.trimIndent(),
         )
@@ -65,6 +84,9 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE entries ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+        }
         if (oldVersion < 4) {
             createDeletedOrdersTable(db)
         }
@@ -206,6 +228,23 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
         writableDatabase.delete("accounts", "id = ?", arrayOf(id))
     }
 
+    /** 恢复备份时完整写入账户（存在则覆盖） */
+    fun upsertAccount(account: Account) {
+        val values = ContentValues().apply {
+            put("id", account.id)
+            put("name", account.name)
+            put("type", account.type.name)
+            put("school_id", account.schoolId)
+            put("balance_cents", account.balanceCents)
+            put("balance_manual", if (account.balanceManual) 1 else 0)
+            put("enabled", if (account.enabled) 1 else 0)
+            put("sort_order", account.sortOrder)
+        }
+        writableDatabase.insertWithOnConflict(
+            "accounts", null, values, SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
     private fun android.database.Cursor.toAccount(): Account {
         fun col(n: String) = getColumnIndexOrThrow(n)
         return Account(
@@ -247,6 +286,7 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
             put("is_transfer", if (entry.isTransfer) 1 else 0)
             put("transfer_group_id", entry.transferGroupId)
             put("raw_text", entry.rawText)
+            put("tags", EntryTags.encode(entry.tags))
         }
         val rowId = writableDatabase.insertWithOnConflict(
             "entries", null, values, SQLiteDatabase.CONFLICT_IGNORE,
@@ -268,6 +308,13 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
         )
     }
 
+    fun updateTags(orderId: String, tagsEncoded: String) {
+        writableDatabase.update(
+            "entries", ContentValues().apply { put("tags", tagsEncoded) },
+            "order_id = ?", arrayOf(orderId),
+        )
+    }
+
     /**
      * 改一笔记录的**名称**（交易对方/商户）。
      *
@@ -281,6 +328,56 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
         )
     }
 
+    /** 全字段编辑单条账目（金额、方向、商户、分类、备注、归属账户、时间与可选标签） */
+    fun updateEntryFields(
+        orderId: String,
+        amountCents: Long,
+        isIncome: Boolean,
+        kind: String,
+        merchant: String,
+        category: String,
+        note: String,
+        accountId: String,
+        timeText: String,
+        epochMillis: Long,
+        tagsEncoded: String? = null,
+    ) {
+        writableDatabase.update(
+            "entries",
+            ContentValues().apply {
+                put("amount_cents", amountCents)
+                put("is_income", if (isIncome) 1 else 0)
+                put("kind", kind)
+                put("merchant", merchant)
+                put("category", category)
+                put("note", note)
+                put("account_id", accountId)
+                put("time_text", timeText)
+                put("epoch_millis", epochMillis)
+                if (tagsEncoded != null) put("tags", tagsEncoded)
+            },
+            "order_id = ?", arrayOf(orderId),
+        )
+    }
+
+    /** 批量更新历史同名商户的分类（自学习规则应用到历史流水） */
+    fun bulkUpdateCategoryByMerchant(merchant: String, category: String): Int =
+        writableDatabase.update(
+            "entries",
+            ContentValues().apply { put("category", category) },
+            "merchant = ?",
+            arrayOf(merchant),
+        )
+
+    /** 批量重命名历史同名商户 */
+    fun bulkRenameMerchant(oldMerchant: String, newMerchant: String): Int =
+        writableDatabase.update(
+            "entries",
+            ContentValues().apply { put("merchant", newMerchant) },
+            "merchant = ?",
+            arrayOf(oldMerchant),
+        )
+
     /**
      * 补全一条「待确认」记录：写金额与收支方向，并把待确认标记去掉。
      *
@@ -293,8 +390,14 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
         isIncome: Boolean,
         kind: String,
         category: String,
-        /** 账单对账时顺手补上商户名；null 表示保留原值 */
+        /** 账单对账/无障碍补全时顺手补上商户名；null 表示保留原值 */
         merchant: String? = null,
+        /** 补全后的备注（例如付款方式）；默认清空原待确认提示 */
+        note: String = "",
+        /** 支付方式名称；null 表示保留原值 */
+        payName: String? = null,
+        /** 按付款方式匹配到自定义银行卡等账户时同步迁移归属账户；null 表示保留原账户 */
+        accountId: String? = null,
     ) {
         writableDatabase.update(
             "entries",
@@ -303,11 +406,65 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
                 put("is_income", if (isIncome) 1 else 0)
                 put("kind", kind)
                 put("category", category)
-                put("note", "")
+                put("note", note)
                 if (!merchant.isNullOrBlank()) put("merchant", merchant)
+                if (!payName.isNullOrBlank()) put("pay_name", payName)
+                if (!accountId.isNullOrBlank()) put("account_id", accountId)
             },
             "order_id = ?", arrayOf(orderId),
         )
+    }
+
+    /**
+     * 原地补全已有记录的详细字段（商户名、支付方式、分类、备注、原文、来源、归属账户）。
+     * 只写入非 null 的字段，不动金额、时间与用户未要求修改的列。
+     */
+    fun enrichEntry(
+        orderId: String,
+        merchant: String? = null,
+        payName: String? = null,
+        category: String? = null,
+        note: String? = null,
+        rawText: String? = null,
+        source: EntrySource? = null,
+        accountId: String? = null,
+    ) {
+        val values = ContentValues()
+        if (merchant != null) values.put("merchant", merchant)
+        if (payName != null) values.put("pay_name", payName)
+        if (category != null) values.put("category", category)
+        if (note != null) values.put("note", note)
+        if (rawText != null) values.put("raw_text", rawText)
+        if (source != null) values.put("source", source.name)
+        if (accountId != null) values.put("account_id", accountId)
+        if (values.size() == 0) return
+        writableDatabase.update("entries", values, "order_id = ?", arrayOf(orderId))
+    }
+
+    fun updateEntryAccount(orderId: String, accountId: String) {
+        writableDatabase.update(
+            "entries",
+            ContentValues().apply { put("account_id", accountId) },
+            "order_id = ?",
+            arrayOf(orderId),
+        )
+    }
+
+    /**
+     * 把已有的 0 元「待确认」记录升级为更明确的收入待确认（预置 `is_income = 1`、名称与提示），
+     * 方便用户点开直接补金额，且不插第二条重复占位。
+     */
+    fun upgradePendingIncome(
+        orderId: String,
+        merchant: String? = null,
+        note: String? = null,
+    ) {
+        val values = ContentValues().apply {
+            put("is_income", 1)
+            if (!merchant.isNullOrBlank()) put("merchant", merchant)
+            if (!note.isNullOrBlank()) put("note", note)
+        }
+        writableDatabase.update("entries", values, "order_id = ?", arrayOf(orderId))
     }
 
     /**
@@ -342,6 +499,14 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
         writableDatabase.execSQL(
             "UPDATE entries SET is_transfer = 0, transfer_group_id = NULL WHERE transfer_group_id = ?",
             arrayOf(groupId),
+        )
+    }
+
+    /** 按 orderId 单独取消转账标记（兜底修复 transfer_group_id 为 null 的历史单边内部转账） */
+    fun clearTransferByOrderId(orderId: String) {
+        writableDatabase.execSQL(
+            "UPDATE entries SET is_transfer = 0, transfer_group_id = NULL WHERE order_id = ?",
+            arrayOf(orderId),
         )
     }
 
@@ -387,6 +552,60 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
     fun between(fromMillis: Long, toMillis: Long, limit: Int = 5000): List<LedgerEntry> =
         query("epoch_millis >= ? AND epoch_millis < ?", arrayOf("$fromMillis", "$toMillis"), limit)
 
+    fun entriesSince(fromMillis: Long, limit: Int = 5000): List<LedgerEntry> =
+        query("epoch_millis >= ?", arrayOf("$fromMillis"), limit)
+
+    /** 账单导入去重用：只拉对应时间窗内的通知记录，不受 all() 2000 条上限截断 */
+    fun notificationEntriesBetween(fromMillis: Long, toMillis: Long, limit: Int = 10000): List<LedgerEntry> =
+        query(
+            "source = ? AND epoch_millis >= ? AND epoch_millis <= ?",
+            arrayOf(EntrySource.NOTIFICATION.name, "$fromMillis", "$toMillis"),
+            limit,
+        )
+
+    /** 账单导入对账与补全用：拉对应时间窗内的自动记账记录（通知 + 无障碍支付页） */
+    fun autoEntriesBetween(fromMillis: Long, toMillis: Long, limit: Int = 10000): List<LedgerEntry> =
+        query(
+            "source IN (?, ?) AND epoch_millis >= ? AND epoch_millis <= ?",
+            arrayOf(EntrySource.NOTIFICATION.name, EntrySource.ACCESSIBILITY.name, "$fromMillis", "$toMillis"),
+            limit,
+        )
+
+    /** 查询指定账户在短时间窗内的记录（通知与无障碍实时双向融合去重用） */
+    fun entriesForAccountBetween(
+        accountId: String,
+        fromMillis: Long,
+        toMillis: Long,
+        limit: Int = 500,
+    ): List<LedgerEntry> =
+        query(
+            "account_id = ? AND epoch_millis >= ? AND epoch_millis <= ?",
+            arrayOf(accountId, "$fromMillis", "$toMillis"),
+            limit,
+        )
+
+    /** SQL 直接聚合某账户在快照之后的净变动（分），不受 2000 条查询上限影响 */
+    fun sumSignedAfter(accountId: String, sinceMillis: Long): Long =
+        readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(CASE WHEN is_income = 1 THEN amount_cents ELSE -amount_cents END), 0) " +
+                "FROM entries WHERE account_id = ? AND epoch_millis > ?",
+            arrayOf(accountId, "$sinceMillis"),
+        ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+
+    /** 快照之后该账户发生了几笔交易 */
+    fun countAfter(accountId: String, sinceMillis: Long): Int =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM entries WHERE account_id = ? AND epoch_millis > ?",
+            arrayOf(accountId, "$sinceMillis"),
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** 最近一笔带余额字段的流水余额（分），避免为找余额去扫全表 */
+    fun latestEntryBalanceCents(): Long? =
+        readableDatabase.rawQuery(
+            "SELECT balance_cents FROM entries WHERE balance_cents > 0 ORDER BY epoch_millis DESC LIMIT 1",
+            null,
+        ).use { if (it.moveToFirst()) it.getLong(0) else null }
+
     fun count(): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM entries", null).use {
             if (it.moveToFirst()) it.getInt(0) else 0
@@ -396,6 +615,57 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
         readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM entries WHERE account_id = ?", arrayOf(accountId),
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** 导出/备份专用：读取全量流水，不受界面分页上限约束 */
+    fun allUnlimited(): List<LedgerEntry> {
+        val out = ArrayList<LedgerEntry>()
+        readableDatabase.query(
+            "entries", null, null, null, null, null, "epoch_millis DESC",
+        ).use { c ->
+            while (c.moveToNext()) out += c.toEntry()
+        }
+        return out
+    }
+
+    /** 读取全部已删除墓碑，供加密备份还原时保持同步不回弹 */
+    fun allDeletedOrders(): List<Pair<String, Long>> {
+        val out = ArrayList<Pair<String, Long>>()
+        readableDatabase.rawQuery(
+            "SELECT order_id, deleted_at FROM deleted_orders ORDER BY deleted_at DESC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) out += c.getString(0) to c.getLong(1)
+        }
+        return out
+    }
+
+    fun insertDeletedOrder(orderId: String, deletedAt: Long) {
+        if (orderId.isBlank()) return
+        writableDatabase.insertWithOnConflict(
+            "deleted_orders",
+            null,
+            ContentValues().apply {
+                put("order_id", orderId)
+                put("deleted_at", deletedAt)
+            },
+            SQLiteDatabase.CONFLICT_IGNORE,
+        )
+    }
+
+    /** 清空账目、账户与墓碑（仅用于「覆盖恢复」单个事务内执行；不触碰本机登录账号） */
+    fun clearLedgerDataForRestore() {
+        writableDatabase.delete("entries", null, null)
+        writableDatabase.delete("accounts", null, null)
+        writableDatabase.delete("deleted_orders", null, null)
+    }
+
+    fun allMeta(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        readableDatabase.rawQuery("SELECT k, v FROM meta", null).use { c ->
+            while (c.moveToNext()) out[c.getString(0)] = c.getString(1)
+        }
+        return out
+    }
 
     private fun query(selection: String?, args: Array<String>?, limit: Int): List<LedgerEntry> {
         val out = ArrayList<LedgerEntry>()
@@ -430,6 +700,9 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
             isTransfer = getInt(col("is_transfer")) == 1,
             transferGroupId = getString(col("transfer_group_id")),
             rawText = getString(col("raw_text")),
+            tags = getColumnIndex("tags").let { idx ->
+                if (idx >= 0) EntryTags.parse(getString(idx)) else emptyList()
+            },
         )
     }
 
@@ -502,8 +775,39 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
         writableDatabase.execSQL("DELETE FROM local_account")
     }
 
-    private companion object {
-        const val DB_NAME = "ecard_ledger.db"
-        const val DB_VERSION = 4
+    companion object {
+        private const val DB_NAME = "ecard_ledger.db"
+        private const val DB_VERSION = 5
+
+        @Volatile
+        private var sharedApp: Context? = null
+
+        @Volatile
+        private var sharedInstance: LedgerDb? = null
+
+        /**
+         * 进程级共享数据库实例（按 applicationContext 绑定）。
+         *
+         * Android 进程内只有一个 Application，主界面与通知监听服务共用同一个 SQLiteOpenHelper，
+         * 避免多实例并发写同一数据库文件触发 SQLiteDatabaseLockedException；
+         * Robolectric 每个测试方法会新建 Application，按引用比对会自动隔离。
+         */
+        fun shared(context: Context): LedgerDb {
+            val app = context.applicationContext ?: context
+            sharedInstance?.let { existing ->
+                if (sharedApp === app) return existing
+            }
+            return synchronized(this) {
+                val existing = sharedInstance
+                if (existing != null && sharedApp === app) {
+                    existing
+                } else {
+                    LedgerDb(app).also {
+                        sharedApp = app
+                        sharedInstance = it
+                    }
+                }
+            }
+        }
     }
 }

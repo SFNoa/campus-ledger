@@ -996,4 +996,148 @@ class LedgerRepositoryTest {
         assertTrue("真发送方不能连带被删", senders.contains("微信支付"))
         assertTrue(senders.contains("支付宝支付"))
     }
+
+    // ---------------------------------------------------------------- 本批修复的回归测试
+
+    @Test
+    fun `parseCookiePairs 能拆出 WebView Cookie 请求头里的全部键值`() {
+        val pairs = LedgerRepository.parseCookiePairs(
+            "JSESSIONID=abc123; route=node02; token=a=b=c; ; empty=",
+        )
+        assertEquals(
+            listOf(
+                "JSESSIONID" to "abc123",
+                "route" to "node02",
+                "token" to "a=b=c",
+                "empty" to "",
+            ),
+            pairs,
+        )
+    }
+
+    @Test
+    fun `两小时内两笔同金额消费，通知只抓到一笔时账单导入不会吞掉第二笔`() {
+        val repository = repo()
+        repository.enableChannelAccount(AccountType.WECHAT)
+        val at = 1_790_000_000_000L
+        repository.addNotificationEntry(
+            channel = AccountType.WECHAT,
+            amountCents = 1_200,
+            isIncome = false,
+            merchant = "奶茶店",
+            epochMillis = at,
+            orderId = "notif-tea-1",
+            rawText = "支付成功 ¥12.00",
+            needsReview = false,
+        )
+
+        val bill = buildString {
+            appendLine("微信支付账单明细,,,,,,,,,,")
+            appendLine("交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,当前状态,交易单号,商户单号,备注")
+            appendLine(billTimeOf(at + 10_000L) + ",商户消费,奶茶店,奶茶1,支出,¥12.00,零钱,支付成功,TEA001,,")
+            appendLine(billTimeOf(at + 120_000L) + ",商户消费,奶茶店,奶茶2,支出,¥12.00,零钱,支付成功,TEA002,,")
+        }
+        val summary = repository.importBill(BillImporter.parseText(bill).records, "微信")
+
+        assertEquals("第一笔与通知重复跳过", 1, summary.duplicateOfNotification)
+        assertEquals("第二笔必须正常导入，不能被同一条通知吞掉", 1, summary.imported)
+        assertEquals(2, repository.count())
+    }
+
+    @Test
+    fun `今日明细与今日合计口径一致：都排除内部转账与未启用账户`() {
+        val repository = repo()
+        repository.ensureCampusAccount()
+        repository.enableChannelAccount(AccountType.WECHAT)
+        repository.enableChannelAccount(AccountType.ALIPAY)
+        repository.setChannelEnabled(AccountType.ALIPAY, false)
+
+        val now = repository.startOfTodayMillis() + 60_000L
+        // 正常微信支出 15 元
+        repository.addExternalEntry(
+            accountId = AccountIds.WECHAT,
+            amountCents = 1_500,
+            isIncome = false,
+            merchant = "食堂",
+            category = "餐饮",
+            source = EntrySource.NOTIFICATION,
+            epochMillis = now,
+            orderId = "today-normal-1",
+        )
+        // 内部转账：微信支出 50 元 -> 校园卡充值 50 元
+        repository.addExternalEntry(
+            accountId = AccountIds.WECHAT,
+            amountCents = 5_000,
+            isIncome = false,
+            merchant = "校园卡充值",
+            category = "充值",
+            source = EntrySource.NOTIFICATION,
+            epochMillis = now + 10_000L,
+            orderId = "today-xfer-out",
+        )
+        repository.addExternalEntry(
+            accountId = repository.campusAccountId(),
+            amountCents = 5_000,
+            isIncome = true,
+            merchant = "微信支付转账",
+            category = "充值",
+            source = EntrySource.SYNC,
+            epochMillis = now + 20_000L,
+            orderId = "today-xfer-in",
+        )
+        // 未启用账户（支付宝）记录 99 元
+        repository.addExternalEntry(
+            accountId = AccountIds.ALIPAY,
+            amountCents = 9_900,
+            isIncome = false,
+            merchant = "未启用渠道",
+            category = "购物",
+            source = EntrySource.IMPORT,
+            epochMillis = now + 30_000L,
+            orderId = "today-disabled-acc",
+        )
+
+        val todayList = repository.todayEntries()
+        val totals = repository.todayTotals(todayList)
+        assertEquals("今日明细只应保留 1 条有效消费", listOf("today-normal-1"), todayList.map { it.orderId })
+        assertEquals(1_500L, totals.spentCents)
+        assertEquals(0L, totals.incomeCents)
+    }
+
+    @Test
+    fun `流水超过 2000 条时 SQL 聚合余额依然准确不截断`() {
+        val repository = repo()
+        repository.enableChannelAccount(AccountType.WECHAT)
+        repository.setAccountBalance(AccountIds.WECHAT, 100_000)
+        val base = repository.balanceSnapshotAt(AccountIds.WECHAT) + 1_000L
+
+        val db = LedgerDb.shared(RuntimeEnvironment.getApplication())
+        db.inTransaction {
+            for (i in 0 until 2050) {
+                db.insert(
+                    LedgerEntry(
+                        orderId = "bulk-$i",
+                        timeText = "2026-10-01 12:00:00",
+                        epochMillis = base + i,
+                        amountCents = 10,
+                        isIncome = false,
+                        kind = "支出",
+                        merchant = "商户",
+                        payName = "商户",
+                        balanceCents = 0,
+                        toAccount = "",
+                        category = "其他",
+                        note = "",
+                        manual = false,
+                        accountId = AccountIds.WECHAT,
+                        source = EntrySource.IMPORT,
+                    ),
+                )
+            }
+        }
+
+        val balance = repository.currentBalanceCents(repository.account(AccountIds.WECHAT)!!)
+        assertEquals("2050 笔每笔 -10 分，余额应为 100000 - 20500 = 79500", 79_500L, balance)
+        assertEquals(2050, repository.entriesSinceSnapshot(AccountIds.WECHAT))
+    }
 }

@@ -132,4 +132,23 @@ class BillFileReaderTest {
         val result = BillFileReader.read("账单.zip", bytes)
         assertTrue("实际：$result", result is BillFileReader.Result.Text)
     }
+
+    @Test
+    fun `zip 里 README_txt 排在 csv 前面时也能正确找到账单，不误报要密码`() {
+        val readmeFile = File.createTempFile("readme", ".txt").apply { writeText("导出说明", Charsets.UTF_8) }
+        val csvFile = File.createTempFile("bill", ".csv").apply { writeText(csv, Charsets.UTF_8) }
+        val zipTmp = File.createTempFile("multi-entry", ".zip").apply { delete() }
+        try {
+            val zf = ZipFile(zipTmp)
+            zf.addFile(readmeFile, ZipParameters().apply { fileNameInZip = "README.txt" })
+            zf.addFile(csvFile, ZipParameters().apply { fileNameInZip = "微信支付账单.csv" })
+            val result = BillFileReader.read("multi.zip", zipTmp.readBytes())
+            assertTrue("应当找到真正的 csv 账单，实际：$result", result is BillFileReader.Result.Text)
+            assertEquals("微信支付账单.csv", (result as BillFileReader.Result.Text).innerName)
+        } finally {
+            readmeFile.delete()
+            csvFile.delete()
+            zipTmp.delete()
+        }
+    }
 }

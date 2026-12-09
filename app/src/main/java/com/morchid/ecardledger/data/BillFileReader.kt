@@ -47,15 +47,18 @@ object BillFileReader {
 
         val inner = unzip(bytes, password)
         return when (inner) {
-            is UnzipResult.Ok -> {
-                val text = BillImporter.decode(inner.bytes)
-                // **用内容兜底**：密码不对时底层库不一定抛异常（有时只解出乱码），
-                // 所以解出来必须真的像一份账单，否则就当成「密码不对」再问一次。
-                if (BillImporter.looksLikeBill(text)) {
-                    Result.Text(text, fromZip = true, innerName = inner.name)
-                } else {
-                    Result.NeedPassword(inner.name)
+            is UnzipResult.Candidates -> {
+                // 优先选 .csv 且内容像账单的文件；否则再试 .txt。
+                // 避免压缩包里带一个 README.txt 排在 .csv 前面时直接短路误判成「密码不对」。
+                val ordered = inner.files.sortedBy { if (it.first.lowercase().endsWith(".csv")) 0 else 1 }
+                for ((name, rawBytes) in ordered) {
+                    val text = BillImporter.decode(rawBytes)
+                    if (BillImporter.looksLikeBill(text)) {
+                        return Result.Text(text, fromZip = true, innerName = name)
+                    }
                 }
+                // 解出了文本候选但全不像账单：可能是密码错了导致解出乱码，再问一次密码
+                Result.NeedPassword(ordered.firstOrNull()?.first.orEmpty())
             }
             is UnzipResult.Xlsx -> Result.Rows(inner.rows, inner.name)
             is UnzipResult.NeedPassword -> Result.NeedPassword(inner.name)
@@ -64,7 +67,7 @@ object BillFileReader {
     }
 
     private sealed interface UnzipResult {
-        data class Ok(val bytes: ByteArray, val name: String) : UnzipResult
+        data class Candidates(val files: List<Pair<String, ByteArray>>) : UnzipResult
         data class Xlsx(val rows: List<List<String>>, val name: String) : UnzipResult
         data class NeedPassword(val name: String = "") : UnzipResult
         data class Failed(val reason: String) : UnzipResult
@@ -77,6 +80,7 @@ object BillFileReader {
                 var entry = zip.nextEntry
                 var sawAnyFile = false
                 var firstName = ""
+                val textCandidates = ArrayList<Pair<String, ByteArray>>()
                 // xlsx 的三块内脏（xlsx 本身就是 zip，所以走的是同一条解压路径）
                 var sharedStringsXml: String? = null
                 var sheetXml: String? = null
@@ -89,8 +93,7 @@ object BillFileReader {
                         val name = entry.fileName.lowercase()
                         when {
                             BILL_EXTENSIONS.any { name.endsWith(it) } -> {
-                                val out = readAll(zip)
-                                return UnzipResult.Ok(out, entry.fileName)
+                                textCandidates += entry.fileName to readAll(zip)
                             }
                             name == "xl/workbook.xml" -> hasWorkbook = true
                             name == "xl/sharedstrings.xml" ->
@@ -106,6 +109,9 @@ object BillFileReader {
                     entry = zip.nextEntry
                 }
 
+                if (textCandidates.isNotEmpty()) {
+                    return UnzipResult.Candidates(textCandidates)
+                }
                 if (hasWorkbook && sheetXml != null) {
                     val shared = sharedStringsXml?.let { XlsxReader.parseSharedStrings(it) } ?: emptyList()
                     return UnzipResult.Xlsx(XlsxReader.parseSheet(sheetXml, shared), sheetName)

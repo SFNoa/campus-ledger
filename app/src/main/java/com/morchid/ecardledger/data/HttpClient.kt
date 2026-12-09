@@ -53,10 +53,13 @@ open class HttpClient {
         var current = url
         var httpMethod = method
         var body: ByteArray? = form?.let { encodeForm(it).toByteArray(Charsets.UTF_8) }
+        val initialHost = runCatching { URL(url).host }.getOrNull().orEmpty()
         val trace = ArrayList<String>()
 
         repeat(MAX_REDIRECTS) {
             val parsed = URL(current)
+            val sameHost = parsed.host.equals(initialHost, ignoreCase = true)
+            val effectiveHeaders = filterHeadersForHost(headers, sameHost)
             val conn = (parsed.openConnection() as HttpURLConnection).apply {
                 requestMethod = httpMethod
                 instanceFollowRedirects = false
@@ -68,7 +71,7 @@ open class HttpClient {
                     "Accept",
                     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 )
-                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                effectiveHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                 if (body != null) {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
@@ -123,11 +126,15 @@ open class HttpClient {
     }
 
     /** 调 ecard 的 berserker 业务接口 */
-    fun getJson(url: String, token: String? = null): HttpResponse = request(
+    fun getJson(
+        url: String,
+        token: String? = null,
+        referer: String? = null,
+    ): HttpResponse = request(
         url,
         headers = buildMap {
             put("Accept", "application/json, text/plain, */*")
-            put("Referer", "https://ecard.csu.edu.cn/plat-pc/")
+            put("Referer", referer ?: "https://ecard.csu.edu.cn/plat-pc/")
             if (!token.isNullOrEmpty()) {
                 put("synjones-auth", "bearer $token")
                 put("authorization", "bearer $token")
@@ -142,6 +149,14 @@ open class HttpClient {
 
     companion object {
         private const val MAX_REDIRECTS = 15
+        private val SENSITIVE_HEADERS = setOf("authorization", "synjones-auth", "cookie")
+
+        /** 跨域名重定向时剥离鉴权头，防止 Bearer token 泄漏到第三方域或 CAS 域 */
+        internal fun filterHeadersForHost(
+            headers: Map<String, String>,
+            sameHost: Boolean,
+        ): Map<String, String> =
+            if (sameHost) headers else headers.filterKeys { it.lowercase() !in SENSITIVE_HEADERS }
         /** 默认 UA；网页登录成功后会换成 WebView 的 UA（见 WebSessionBridge） */
         private const val DEFAULT_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +

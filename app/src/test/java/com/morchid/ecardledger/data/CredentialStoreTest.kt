@@ -24,14 +24,14 @@ class CredentialStoreTest {
     @Test
     fun `save 绝不抛异常；成功则可读回，失败则返回 false 且不留半截数据`() {
         val s = store()
-        val outcome = runCatching { s.save("8207260917", "p@ss word 中文") }
+        val outcome = runCatching { s.save("2026000001", "p@ss word 中文") }
         assertTrue("save 不允许抛异常，实际: ${outcome.exceptionOrNull()}", outcome.isSuccess)
 
         val saved = outcome.getOrThrow()
         println("[keystore] Robolectric 下 CredentialStore.save 返回 = $saved")
 
         if (saved) {
-            assertEquals("8207260917" to "p@ss word 中文", s.load())
+            assertEquals("2026000001" to "p@ss word 中文", s.load())
             assertTrue(s.hasCredentials())
         } else {
             assertNull("保存失败时必须读不到凭据", s.load())
@@ -60,5 +60,26 @@ class CredentialStoreTest {
         if (!s.save("u1", "p1")) return // 密钥库不可用，这条不适用
         s.save("u2", "p2")
         assertEquals("u2" to "p2", s.load())
+    }
+
+    @Test
+    fun `网页登录会话加密保存不抛异常，clearWebSession 后读不到`() {
+        val s = store()
+        val session = CredentialStore.WebSession(
+            token = "aaa.bbb.ccc",
+            cookieHeader = "JSESSIONID=123; route=abc",
+            userAgent = "Mozilla/5.0 Mobile",
+        )
+        val outcome = runCatching { s.saveWebSession(session) }
+        assertTrue("saveWebSession 不允许抛异常", outcome.isSuccess)
+        if (outcome.getOrThrow()) {
+            assertEquals(session, s.loadWebSession())
+            assertTrue(s.hasWebSession())
+        } else {
+            assertNull(s.loadWebSession())
+        }
+        s.clearWebSession()
+        assertNull(s.loadWebSession())
+        assertEquals(false, s.hasWebSession())
     }
 }

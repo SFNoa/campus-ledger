@@ -27,6 +27,16 @@ data class CardInfo(
     val ownerName: String,
     val frozen: Boolean,
     val lost: Boolean,
+    /** 待圈存/过渡余额（分）；部分新中新部署在 unsettle_amount / tmp_balance 中返回 */
+    val pendingBalanceCents: Long = 0L,
+)
+
+data class SchoolProbeResult(
+    val reachable: Boolean,
+    val formFound: Boolean,
+    val captchaRequired: Boolean,
+    val httpStatus: Int,
+    val summary: String,
 )
 
 data class TurnoverRecord(
@@ -45,6 +55,14 @@ data class TurnoverRecord(
     val balanceCents: Long,
     val toAccount: String,
     val raw: String,
+    /** 从新中新原始字段提取的地点/校区（如 locationName） */
+    val location: String = "",
+    /** 终端/窗口/设备名（如 devName / posName / windowName） */
+    val deviceName: String = "",
+    /** 钱包名称（如 walletName / accName） */
+    val walletName: String = "",
+    /** 整理后的可读备注（地点/终端/钱包/充值方式，不重复商户名） */
+    val detailNote: String = "",
 )
 
 data class TurnoverPage(val total: Int, val records: List<TurnoverRecord>)
@@ -94,7 +112,7 @@ object EcardApi {
         val inner = html.substring(start, if (closeIdx < 0) html.length else closeIdx)
 
         fun attr(tag: String, name: String): String =
-            Regex("$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+            Regex("(?<![A-Za-z0-9_-])$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
                 .find(tag)?.groupValues?.get(1) ?: ""
 
         val fields = Regex("<input[^>]*>", RegexOption.IGNORE_CASE).findAll(inner).map { m ->
@@ -239,8 +257,8 @@ object EcardApi {
         // 报出误导性的「账号或密码错误」——用户会以为自己密码错了，实际密码是对的。
         if (isMfaPage(res.body)) {
             throw AuthException(
-                "密码是对的，但学校要求**短信二次验证**（多因子认证），App 目前走不到这一步。\n\n" +
-                    "可以先用浏览器登录校园卡，App 这边用通知记账或手动维护余额。",
+                "密码是对的，但学校要求短信二次验证（多因子认证），账号密码登录目前走不到这一步。\n\n" +
+                    "可以改用下方的「网页登录」完成验证，或用通知记账/手动维护余额。",
             )
         }
 
@@ -307,14 +325,65 @@ object EcardApi {
         )
     }
 
+    // ------------------------------------------------------------ 院校连通性测试
+
+    /**
+     * 轻量连通性探测：只发一次 GET 打开学校统一身份认证页，不提交任何账号密码。
+     * 用于「自定义院校」配置界面当场验证域名可达性与登录表单兼容性。
+     */
+    fun probeSchool(http: HttpClient, profile: SchoolProfile): SchoolProbeResult {
+        val url = profile.casLoginUrl
+        val res = runCatching { http.request(url) }.getOrElse { e ->
+            return SchoolProbeResult(
+                reachable = false,
+                formFound = false,
+                captchaRequired = false,
+                httpStatus = 0,
+                summary = "连接失败：${e.message ?: "请检查网络或统一身份认证域名"}",
+            )
+        }
+        if (!res.ok) {
+            return SchoolProbeResult(
+                reachable = false,
+                formFound = false,
+                captchaRequired = false,
+                httpStatus = res.status,
+                summary = "认证页返回 HTTP ${res.status}，请检查认证域名和登录路径（当前：${profile.casLoginPath}）。",
+            )
+        }
+        val form = parseForm(res.body, profile.loginFormId)
+        val hasSalt = form?.fields?.any { it.id == "pwdEncryptSalt" } == true
+        val needCaptcha = captchaRequired(res.body)
+        val summary = when {
+            form != null && hasSalt && needCaptcha ->
+                "连接成功！已识别金智 CAS 登录表单（开启了图形验证码），支持账号登录或网页登录。"
+            form != null && hasSalt ->
+                "连接成功！已识别金智 CAS 登录表单，可以直接尝试绑定。"
+            form != null ->
+                "认证页可达并找到表单「${profile.loginFormId}」，但未检测到标准加密字段；若直登失败，请改用「网页登录」。"
+            else ->
+                "认证页可达（HTTP ${res.status}），但未找到表单 id=${profile.loginFormId}；可以直接保存并在登录页改用「网页登录」。"
+        }
+        return SchoolProbeResult(
+            reachable = true,
+            formFound = form != null && hasSalt,
+            captchaRequired = needCaptcha,
+            httpStatus = res.status,
+            summary = summary,
+        )
+    }
+
     // ------------------------------------------------------------ 卡信息
+
+    private fun refererOf(profile: SchoolProfile): String =
+        profile.ecardBaseUrl.trimEnd('/') + "/plat-pc/"
 
     fun queryCard(
         http: HttpClient,
         token: String,
         profile: SchoolProfile = SchoolRegistry.default,
     ): CardInfo {
-        val res = http.getJson(profile.cardUrl, token)
+        val res = http.getJson(profile.cardUrl, token, referer = refererOf(profile))
         return parseCardBody(res.body, res.status)
     }
 
@@ -327,6 +396,15 @@ object EcardApi {
             throw AuthException("没查到校园卡，token 可能已失效，请重新登录")
         }
         val c = cards.getJSONObject(0)
+        val pending = firstPositiveCents(
+            c,
+            "unsettle_amount",
+            "unsettleAmount",
+            "tmp_balance",
+            "tmpBalance",
+            "pre_tmp_balance",
+            "preTmpBalance",
+        )
         return CardInfo(
             cardName = c.optString("card_name").ifEmpty { "校园卡" },
             balanceCents = c.optLong("db_balance"),
@@ -334,7 +412,32 @@ object EcardApi {
             ownerName = c.optString("name"),
             frozen = c.optInt("freezeflag") == 1,
             lost = c.optInt("lostflag") == 1,
+            pendingBalanceCents = pending,
         )
+    }
+
+    private fun firstPositiveCents(obj: JSONObject, vararg keys: String): Long {
+        for (k in keys) {
+            if (!obj.has(k) || obj.isNull(k)) continue
+            val raw = obj.opt(k) ?: continue
+            val cents = when (raw) {
+                is Number -> {
+                    val d = raw.toDouble()
+                    if (d % 1.0 != 0.0) kotlin.math.round(d * 100.0).toLong() else raw.toLong()
+                }
+                is String -> {
+                    val t = raw.trim()
+                    if (t.contains('.')) {
+                        t.toDoubleOrNull()?.let { kotlin.math.round(it * 100.0).toLong() } ?: 0L
+                    } else {
+                        t.toLongOrNull() ?: 0L
+                    }
+                }
+                else -> 0L
+            }
+            if (cents > 0L) return cents
+        }
+        return 0L
     }
 
     // ------------------------------------------------------------ 流水
@@ -356,31 +459,48 @@ object EcardApi {
             // 缺了这个参数服务端返回 405（中南大学实测）
             profile.synAccessSource?.let { append("&synAccessSource=").append(it) }
         }
-        val res = http.getJson("${profile.turnoverUrl}?$params", token)
-        // 诊断日志：排查"凭据失效"时，我们需要看到服务端到底回了什么。
-        // 只在失败时打（成功时打一行总数，便于确认真的拉到了数据）
-        val bodySnippet = res.body.take(300).replace(10.toChar(), 32.toChar())
+        val res = http.getJson("${profile.turnoverUrl}?$params", token, referer = refererOf(profile))
         if (res.status !in 200..299) {
-            android.util.Log.e(
-                "EcardSync",
-                "turnover HTTP ${res.status} url=${profile.turnoverUrl} tokenLen=${token.length} " +
-                    "body=$bodySnippet",
-            )
-        } else {
-            val page0 = runCatching { parseTurnoverBody(res.body, res.status) }.getOrNull()
+            runCatching {
+                android.util.Log.e(
+                    "EcardSync",
+                    "turnover HTTP ${res.status} url=${profile.turnoverUrl} tokenLen=${token.length}",
+                )
+            }
+        }
+        val parsed = parseTurnoverBody(res.body, res.status)
+        runCatching {
             android.util.Log.i(
                 "EcardSync",
-                "turnover OK total=${page0?.total} records=${page0?.records?.size}",
+                "turnover OK total=${parsed.total} records=${parsed.records.size}",
             )
         }
-        return parseTurnoverBody(res.body, res.status)
+        return parsed
     }
 
     /** 纯解析逻辑，便于用真实响应做离线单元测试 */
     internal fun parseTurnoverBody(body: String, status: Int): TurnoverPage {
+        if (status == 401 || status == 403) {
+            throw AuthException("登录态已失效，请重新登录（HTTP $status）")
+        }
         val json = runCatching { JSONObject(body) }.getOrNull()
             ?: throw AuthException("流水接口返回异常（HTTP $status）")
-        if (json.optInt("code", 200) == 401) throw AuthException("登录态已失效，请重新登录")
+        val code = json.optInt("code", 200)
+        if (code == 401 || code == 403) throw AuthException("登录态已失效，请重新登录")
+        if (status !in 200..299) {
+            val msg = json.optString("msg").ifBlank { json.optString("message") }
+            throw AuthException(
+                if (msg.isNotBlank()) "流水接口异常（HTTP $status）：$msg" else "流水接口异常（HTTP $status）",
+            )
+        }
+        if ((json.has("code") && code != 200 && code != 0) ||
+            (json.has("success") && !json.optBoolean("success", true))
+        ) {
+            val msg = json.optString("msg").ifBlank { json.optString("message") }
+            throw AuthException(
+                if (msg.isNotBlank()) "流水接口返回失败（code=$code）：$msg" else "流水接口返回失败（code=$code）",
+            )
+        }
 
         val data = json.optJSONObject("data") ?: JSONObject()
         val arr: JSONArray = data.optJSONArray("records") ?: JSONArray()
@@ -395,6 +515,29 @@ object EcardApi {
                 kind.contains("退款") || kind.contains("补助") ||
                 o.optBoolean("isRefund", false)
 
+            val location = firstNonBlank(o, "locationName", "areaName", "campusName")
+            val mercExtra = firstNonBlank(o, "mercName", "toMerchant", "merchantName")
+            val deviceName = firstNonBlank(o, "devName", "posName", "termName", "windowName", "meraddr")
+            val walletName = firstNonBlank(o, "walletName", "accName", "eWalletName")
+            val remark = firstNonBlank(o, "remark", "memo")
+            val payName = o.optString("payName").trim()
+            val merchant = cleanMerchant(
+                resume = o.optString("resume"),
+                payName = payName,
+                mercExtra,
+                location,
+                deviceName,
+            )
+            val detailNote = buildTurnoverNote(
+                merchant = merchant,
+                payName = payName,
+                isIncome = isIncome,
+                location = location,
+                deviceName = deviceName,
+                walletName = walletName,
+                remark = remark,
+            )
+
             list += TurnoverRecord(
                 orderId = o.optString("orderId"),
                 timeText = o.optString("effectdateStr")
@@ -402,14 +545,56 @@ object EcardApi {
                 amountCents = o.optLong("tranamt"),
                 isIncome = isIncome,
                 kind = kind.ifEmpty { if (isIncome) "收入" else "支出" },
-                merchant = cleanMerchant(o.optString("resume"), o.optString("payName")),
-                payName = o.optString("payName"),
+                merchant = merchant,
+                payName = payName,
                 balanceCents = o.optLong("cardBalance"),
                 toAccount = o.optString("toAccount"),
                 raw = o.toString(),
+                location = location,
+                deviceName = deviceName,
+                walletName = walletName,
+                detailNote = detailNote,
             )
         }
         return TurnoverPage(data.optInt("total", list.size), list)
+    }
+
+    private fun firstNonBlank(o: JSONObject, vararg keys: String): String {
+        for (k in keys) {
+            val v = o.optString(k).trim()
+            if (v.isNotEmpty() && !v.equals("null", ignoreCase = true) && v != "-") return v
+        }
+        return ""
+    }
+
+    /**
+     * 把新中新流水里除商户名之外的有效上下文（地点/窗口设备/钱包/充值方式/备注）
+     * 拼成简洁的人类可读备注，不重复商户名本身，也不把泛称「持卡人消费」塞进备注。
+     */
+    internal fun buildTurnoverNote(
+        merchant: String,
+        payName: String,
+        isIncome: Boolean,
+        location: String,
+        deviceName: String,
+        walletName: String,
+        remark: String,
+    ): String {
+        val parts = LinkedHashSet<String>()
+        fun useful(text: String): Boolean {
+            val t = text.trim()
+            if (t.isEmpty() || t == "持卡人消费" || t == "校园卡消费") return false
+            if (t.equals(merchant, ignoreCase = true) || merchant.contains(t)) return false
+            return true
+        }
+        if (useful(location)) parts += "地点：$location"
+        if (useful(deviceName) && !location.contains(deviceName)) parts += "终端：$deviceName"
+        if (useful(walletName)) parts += "钱包：$walletName"
+        if (useful(payName) && payName != "一卡通" && payName != "校园卡") {
+            parts += if (isIncome) "充值方式：$payName" else "方式：$payName"
+        }
+        if (useful(remark) && parts.none { it.contains(remark) }) parts += remark
+        return parts.joinToString(" · ")
     }
 
     /**
@@ -417,12 +602,20 @@ object EcardApi {
      *
      * 实测有一批记录（宿舍水控等小额消费）的 resume 恰好就是「持卡人消费」，
      * 没有商户前缀。这时不能把「持卡人消费」当成商户名显示给用户，
-     * 要回落到更通用的文案。
+     * 依次用新中新其他商户/地点/设备字段兜底，仍为空时再回落到通用文案。
      */
-    internal fun cleanMerchant(resume: String, payName: String): String {
+    internal fun cleanMerchant(resume: String, payName: String): String =
+        cleanMerchant(resume, payName, *emptyArray())
+
+    internal fun cleanMerchant(resume: String, payName: String, vararg fallbacks: String): String {
         val trimmed = resume.substringBefore("-持卡人消费").trim()
         if (trimmed.isNotEmpty() && trimmed != "持卡人消费") return trimmed
-        if (payName.isNotEmpty() && payName != "持卡人消费") return payName
+        for (fb in fallbacks) {
+            val clean = fb.substringBefore("-持卡人消费").trim()
+            if (clean.isNotEmpty() && clean != "持卡人消费") return clean
+        }
+        val cleanPay = payName.trim()
+        if (cleanPay.isNotEmpty() && cleanPay != "持卡人消费") return cleanPay
         return "校园卡消费"
     }
 }

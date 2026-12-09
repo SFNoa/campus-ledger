@@ -60,7 +60,7 @@ class CasSessionReuseTest {
             ),
         )
 
-        assertEquals("AAA.BBB.CCC", EcardApi.login(http, "8207260917", "pw", captcha = "1234"))
+        assertEquals("AAA.BBB.CCC", EcardApi.login(http, "2026000001", "pw", captcha = "1234"))
 
         assertEquals("应当是「GET 登录页 + POST 凭据」两次请求", 2, http.calls.size)
         assertTrue("第二次必须是 POST", http.calls[1].startsWith("POST"))
@@ -74,10 +74,10 @@ class CasSessionReuseTest {
                 HttpResponse(200, tokenUrl, "<html>ecard</html>", emptyList()),
             ),
         )
-        EcardApi.login(http, "8207260917", "MySecret123", captcha = "1234")
+        EcardApi.login(http, "2026000001", "MySecret123", captcha = "1234")
 
         val form = http.lastForm!!
-        assertEquals("8207260917", form["username"])
+        assertEquals("2026000001", form["username"])
         assertTrue("password 字段应当存在", form.containsKey("password"))
         assertTrue(
             "password 应当是 base64 密文，而不是明文",
@@ -107,7 +107,7 @@ class CasSessionReuseTest {
         assertEquals(
             "会话仍在时必须复用已有会话拿到 token，而不是报「找不到表单」",
             "DDD.EEE.FFF",
-            EcardApi.login(http, "8207260917", "pw", captcha = "1234"),
+            EcardApi.login(http, "2026000001", "pw", captcha = "1234"),
         )
         assertEquals("复用会话时只应发生一次 GET，不该再提交密码", 1, http.calls.size)
         assertEquals(null, http.lastForm)
@@ -129,11 +129,11 @@ class CasSessionReuseTest {
             ),
         )
 
-        assertEquals("AAA.BBB.CCC", EcardApi.login(http, "8207260917", "pw", captcha = "1234"))
+        assertEquals("AAA.BBB.CCC", EcardApi.login(http, "2026000001", "pw", captcha = "1234"))
         assertEquals(
             "第二次登录不能失败 —— 这就是线上报的 bug",
             "DDD.EEE.FFF",
-            EcardApi.login(http, "8207260917", "pw", captcha = "1234"),
+            EcardApi.login(http, "2026000001", "pw", captcha = "1234"),
         )
     }
 
@@ -193,7 +193,7 @@ class CasSessionReuseTest {
         )
 
         val error = assertThrows(AuthException::class.java) {
-            EcardApi.login(http, "8207260917", "wrong-password", captcha = "1234")
+            EcardApi.login(http, "2026000001", "wrong-password", captcha = "1234")
         }
         assertTrue(
             "应当报「登录失败：认证失败」，实际: ${error.message}",
@@ -266,7 +266,7 @@ class CasSessionReuseTest {
         )
 
         val error = assertThrows(CaptchaRequiredException::class.java) {
-            EcardApi.login(http, "8207260917", "pw")
+            EcardApi.login(http, "2026000001", "pw")
         }
 
         assertNotNull("图片要一起带回来给用户看", error.image)
@@ -282,9 +282,65 @@ class CasSessionReuseTest {
             ),
         )
 
-        EcardApi.login(http, "8207260917", "pw", captcha = "A1b2")
+        EcardApi.login(http, "2026000001", "pw", captcha = "A1b2")
 
         assertEquals("A1b2", http.lastForm?.get("captcha"))
-        assertEquals("8207260917", http.lastForm?.get("username"))
+        assertEquals("2026000001", http.lastForm?.get("username"))
+    }
+
+    // ------------------------------------------------------------ 异常与安全边界回归测试
+
+    @Test
+    fun `流水接口返回 HTTP 401 或非 200 JSON 错误时必须抛 AuthException，不能静默返回 0 条`() {
+        assertThrows(AuthException::class.java) {
+            EcardApi.parseTurnoverBody("""{"msg":"token expired"}""", 401)
+        }
+        assertThrows(AuthException::class.java) {
+            EcardApi.parseTurnoverBody("""{"code":500,"msg":"internal error"}""", 200)
+        }
+        assertThrows(AuthException::class.java) {
+            EcardApi.parseTurnoverBody("""{"success":false,"msg":"fail"}""", 200)
+        }
+        // 正常 200 + code=200（或无 code）应正常解析
+        val ok = EcardApi.parseTurnoverBody("""{"code":200,"data":{"total":0,"records":[]}}""", 200)
+        assertEquals(0, ok.total)
+    }
+
+    @Test
+    fun `parseForm 提取属性时不会被 data-name 或 data-id 误匹配`() {
+        val html = """
+            <form id="pwdFromId" action="/authserver/login">
+              <input data-name="fake" name="username" data-id="fakeId" id="realId" value="ok" />
+            </form>
+        """.trimIndent()
+        val form = EcardApi.parseForm(html, "pwdFromId")!!
+        val field = form.fields.single()
+        assertEquals("username", field.name)
+        assertEquals("realId", field.id)
+    }
+
+    @Test
+    fun `跨域名重定向时必须剥离 authorization 和 synjones-auth 头`() {
+        val headers = mapOf(
+            "Accept" to "application/json",
+            "authorization" to "bearer SECRET",
+            "synjones-auth" to "bearer SECRET",
+            "Cookie" to "JSESSIONID=123",
+        )
+        val same = HttpClient.filterHeadersForHost(headers, sameHost = true)
+        assertEquals(4, same.size)
+
+        val cross = HttpClient.filterHeadersForHost(headers, sameHost = false)
+        assertEquals(mapOf("Accept" to "application/json"), cross)
+    }
+
+    @Test
+    fun `金额输入严格拒绝 NaN、Infinity 和负数，精确转换分`() {
+        assertEquals(null, com.morchid.ecardledger.ui.LedgerViewModel.parseYuanToCents("NaN", allowZero = true))
+        assertEquals(null, com.morchid.ecardledger.ui.LedgerViewModel.parseYuanToCents("Infinity", allowZero = true))
+        assertEquals(null, com.morchid.ecardledger.ui.LedgerViewModel.parseYuanToCents("-1", allowZero = true))
+        assertEquals(null, com.morchid.ecardledger.ui.LedgerViewModel.parseYuanToCents("0", allowZero = false))
+        assertEquals(0L, com.morchid.ecardledger.ui.LedgerViewModel.parseYuanToCents("0", allowZero = true))
+        assertEquals(1999L, com.morchid.ecardledger.ui.LedgerViewModel.parseYuanToCents("19.99", allowZero = false))
     }
 }

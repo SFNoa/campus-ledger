@@ -72,18 +72,21 @@ class SynjonesCampusCardProvider(override val profile: SchoolProfile) : CampusCa
 object CampusCardProviders {
 
     /** 未知学校时回落到默认学校（中南大学），避免直接崩 */
-    fun of(schoolId: String?): CampusCardProvider {
-        val profile = SchoolRegistry.byId(schoolId ?: SchoolRegistry.default.id)
+    fun of(
+        schoolId: String?,
+        customSchools: List<SchoolProfile> = emptyList(),
+    ): CampusCardProvider {
+        val profile = SchoolRegistry.resolve(schoolId ?: SchoolRegistry.default.id, customSchools)
             ?: SchoolRegistry.default
-        return when (profile.id) {
+        return byProfile(profile)
+    }
+
+    fun byProfile(profile: SchoolProfile): CampusCardProvider =
+        when (profile.id) {
             // 将来接入别的厂商时在这里加分支，例如：
             // "some-other-vendor" -> OtherVendorProvider(profile)
             else -> SynjonesCampusCardProvider(profile)
         }
-    }
-
-    fun byProfile(profile: SchoolProfile): CampusCardProvider =
-        SynjonesCampusCardProvider(profile)
 }
 
 /** 让调用方拿到更明确的错误信息，而不是空指针 */

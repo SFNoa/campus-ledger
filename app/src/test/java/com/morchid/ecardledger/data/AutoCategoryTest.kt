@@ -72,7 +72,48 @@ class AutoCategoryTest {
         assertEquals("衣物", AutoCategory.subLevel("购物/衣物"))
         assertEquals("餐饮", AutoCategory.topLevel("餐饮"))
         assertEquals("", AutoCategory.subLevel("餐饮"))
-        assertEquals(listOf("衣物", "日用品", "数码", "美妆", "其他购物"), AutoCategory.subsOf("购物"))
+        assertEquals(
+            listOf("衣物", "日用品", "数码", "美妆", "寝室家居", "网购百货", "其他购物"),
+            AutoCategory.subsOf("购物"),
+        )
         assertTrue(AutoCategory.DEFAULT_CATEGORIES.contains("购物"))
+        assertTrue(AutoCategory.DEFAULT_CATEGORIES.contains("生活"))
+        assertTrue(AutoCategory.DEFAULT_CATEGORIES.contains("人情"))
+        assertTrue(AutoCategory.DEFAULT_CATEGORIES.contains("收入"))
+    }
+
+    @Test
+    fun `细化分类关键词能准确命中各二级子类`() {
+        assertEquals("餐饮/外卖", guess("美团外卖"))
+        assertEquals("餐饮/饮品", guess("瑞幸咖啡"))
+        assertEquals("餐饮/零食水果", guess("百果园水果"))
+        assertEquals("餐饮/烘焙夜宵", guess("麦当劳"))
+        assertEquals("餐饮/正餐聚餐", guess("海底捞火锅"))
+        assertEquals("生活/话费网费", guess("中国联通宽带"))
+        assertEquals("生活/水电宿费", guess("宿舍电费"))
+        assertEquals("生活/快递寄件", guess("顺丰速运"))
+        assertEquals("生活/洗衣理发", guess("校内理发店"))
+        assertEquals("交通/机票", guess("南方航空机票"))
+        assertEquals("学习/打印", guess("南区打印店"))
+        assertEquals("学习/文具耗材", guess("晨光文具"))
+        assertEquals("学习/考试报名", guess("四六级报名费"))
+        assertEquals("娱乐/游戏", guess("Steam游戏"))
+        assertEquals("娱乐/电影演出", guess("猫眼电影"))
+        assertEquals("娱乐/影音会员", guess("网易云音乐会员"))
+        assertEquals("医疗/买药", guess("益丰大药房"))
+        assertEquals("医疗/门诊挂号", guess("湘雅医院门诊"))
+        assertEquals("人情/发红包", guess("微信红包"))
+        assertEquals("收入/奖助学金", guess("国家奖学金"))
+        assertEquals("收入/工资兼职", guess("家教兼职"))
+    }
+
+    @Test
+    fun `自定义分类与内置分类树合并时保留其他在末尾并去重`() {
+        val merged = AutoCategory.mergedTree(listOf("宠物", "宠物/猫粮", "娱乐/桌游", "购物/衣物"))
+        assertEquals("其他", merged.keys.last())
+        assertTrue("宠物" in merged)
+        assertEquals(listOf("猫粮"), merged["宠物"])
+        assertTrue("桌游" in merged["娱乐"].orEmpty())
+        assertEquals(1, merged["购物"].orEmpty().count { it == "衣物" })
     }
 }

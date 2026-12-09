@@ -43,7 +43,7 @@ class EcardLiveIT {
         println("[live] 卡=${card.cardName} 持卡人=${card.ownerName} 余额=${card.balanceCents / 100.0} 元 sno=${card.sno}")
         assertTrue("余额应 >= 0", card.balanceCents >= 0)
         assertTrue("卡名不应为空", card.cardName.isNotEmpty())
-        // 实测发现：queryCard 返回的学号/姓名是**服务端脱敏**的（形如 8********7、吕*远），
+        // 实测发现：queryCard 返回的学号/姓名是**服务端脱敏**的（形如 2********1、张*三），
         // 因此不能与登录账号做全等比较，只能验证它是脱敏格式且非空。
         assertTrue("卡信息里的学号不该为空: '${card.sno}'", card.sno.isNotEmpty())
         assertTrue(

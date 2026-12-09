@@ -11,7 +11,10 @@ enum class EntrySource {
     /** 监听微信/支付宝通知自动记的 */
     NOTIFICATION,
 
-    /** 从官方账单文件导入的（预留） */
+    /** 无障碍读取微信/支付宝支付页/红包页/账单详情静默记的 */
+    ACCESSIBILITY,
+
+    /** 从官方账单文件导入的 */
     IMPORT,
 
     /** 用户手动补记 */
@@ -87,6 +90,9 @@ data class LedgerEntry(
     val transferGroupId: String? = null,
     /** 原始信息（通知原文等），便于排查误识别 */
     val rawText: String = "",
+    // ---------------- v5 新增 ----------------
+    /** 自定义多标签（不含 `#` 前缀，如 `listOf("报销", "宿舍AA")`） */
+    val tags: List<String> = emptyList(),
 ) {
     /** 对账户余额的影响：收入为正、支出为负 */
     val signedCents: Long get() = if (isIncome) amountCents else -amountCents
@@ -95,6 +101,53 @@ data class LedgerEntry(
     val statCents: Long get() = if (isTransfer) 0L else signedCents
 
     val amountYuan: Double get() = amountCents / 100.0
+}
+
+/**
+ * 账目自定义标签的标准化与持久化编解码。
+ *
+ * 落库格式为逗号分隔的纯文本（如 `报销,宿舍AA`），单条标签不含 `#`、逗号与换行，
+ * 展示时统一加 `#` 前缀（`#报销`），避免用户手输带或不带 `#` 导致重复标签。
+ */
+object EntryTags {
+    const val MAX_TAG_LENGTH = 16
+    const val MAX_TAGS_PER_ENTRY = 8
+
+    val DEFAULT_TAGS: List<String> = listOf(
+        "报销",
+        "AA",
+        "必要",
+        "冲动",
+        "旅行",
+        "礼物",
+    )
+
+    fun normalize(raw: String): String = raw
+        .trim()
+        .trimStart('#', '＃')
+        .replace(",", "")
+        .replace("，", "")
+        .replace("\n", "")
+        .replace("\r", "")
+        .replace("\u0001", "")
+        .trim()
+        .take(MAX_TAG_LENGTH)
+
+    fun parse(encoded: String?): List<String> {
+        if (encoded.isNullOrBlank()) return emptyList()
+        return encoded.split(',')
+            .map { normalize(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(MAX_TAGS_PER_ENTRY)
+    }
+
+    fun encode(tags: Collection<String>): String = tags
+        .map { normalize(it) }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(MAX_TAGS_PER_ENTRY)
+        .joinToString(",")
 }
 
 /**
