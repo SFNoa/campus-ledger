@@ -1,5 +1,6 @@
 ﻿package com.morchid.ecardledger.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,24 +10,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,25 +34,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.morchid.ecardledger.data.AccountIds
 import com.morchid.ecardledger.data.AccountType
-import java.util.Locale
 
 /**
- * 「通知自动记账」设置页。
+ * 自动记账权限、分机型设置教程与自检页。
  *
- * 这一页承担三件事：
- *  1. **告诉用户要开哪些权限、在哪儿开**（通知使用权是敏感权限，App 无法自行申请）
- *  2. 自检：真机上不好随便造一条微信通知，用它验证「通知 → 解析 → 记账」链路是否通
- *  3. 内部转账的手动重扫
- *
- * 注意：**渠道开关和余额不在这里**，它们在「绑定中心」——
- * 这一页只管通知子系统自己的事（权限、教程、自检、配对），避免两处重复。
+ * 自动识别当前手机系统（小米 HyperOS/MIUI、华为、荣耀、OPPO、vivo、三星、魅族等），
+ * 展示对应的准确开启路径与直达按钮；渠道开关与余额统一放在「绑定中心」。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,9 +63,21 @@ fun NotificationSetupScreen(
     onRemoveChannel: (String) -> Unit = {},
     onClearLog: () -> Unit = {},
     onDiagnosticsCopied: () -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onOpenAppDetails: () -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
+    onOpenAutostartSettings: (DeviceRom) -> Unit = {},
+    onOpenWechatNotificationSettings: () -> Unit = {},
+    onOpenAlipayNotificationSettings: () -> Unit = {},
+    onToggleAccessibilityCapture: (Boolean) -> Unit = {},
+    onOpenUsageAccessSettings: () -> Unit = {},
+    onTogglePasswordlessEnrich: (Boolean) -> Unit = {},
+    onToggleAccessibilityDiagnostics: (Boolean) -> Unit = {},
+    onClearAccessibilityLog: () -> Unit = {},
+    onSelfCheckAccessibility: () -> Unit = {},
     onDismissNotice: () -> Unit,
+    initialRom: DeviceRom = remember { DeviceRomGuide.detectCurrent() },
 ) {
-    // 用户去系统设置里勾完权限回来时，状态得刷新一下
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -83,13 +87,19 @@ fun NotificationSetupScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    var selectedRom by remember(initialRom) { mutableStateOf(initialRom) }
+    var showRomPicker by remember { mutableStateOf(false) }
+    val romGuide = remember(selectedRom) { DeviceRomGuide.guideFor(rom = selectedRom) }
     var showSelfCheck by remember { mutableStateOf(false) }
 
+    AkBackground(Modifier.fillMaxSize()) {
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text("通知自动记账") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+            AkTopBar(
+                title = "自动记账设置",
+                latin = "AUTO LEDGER",
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -100,8 +110,6 @@ fun NotificationSetupScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
-            // 提示用页内内联展示，不弹模态框：设置页打断用户没意义，
-            // 而且自检结果本来就该在这一页看得见
             (state.error ?: state.message)?.let { text ->
                 Card(
                     Modifier
@@ -123,9 +131,107 @@ fun NotificationSetupScreen(
                 }
             }
 
-            // ------------------------------------------------ 状态
-            // 自检：权限在、但系统没把服务绑上。小米/红米上最常见，
-            // 尤其是 App 更新之后（MIUI 的 AutoStartManagerService 会直接拒绝绑定）。
+            // ------------------------------------------------ 当前机型与系统教学适配卡
+            Card(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                ),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "当前系统教程：${romGuide.systemBadge}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "下方步骤与快捷跳转已按该系统适配。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { showRomPicker = !showRomPicker }) {
+                            Text(if (showRomPicker) "收起" else "切换品牌")
+                        }
+                    }
+                    if (showRomPicker) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            DeviceRom.entries.forEach { rom ->
+                                FilterChip(
+                                    selected = selectedRom == rom,
+                                    onClick = { selectedRom = rom },
+                                    label = { Text(rom.shortLabel, fontSize = 11.sp) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------ Android 13+ 前置放行「受限设置」分步卡片
+            if (romGuide.needsRestrictedSettings) {
+                val anyLocked = !state.notificationAccessGranted || !state.accessibilityEnabledInSystem
+                var restrictedExpanded by remember(anyLocked) { mutableStateOf(anyLocked) }
+                Card(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (anyLocked) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ),
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (anyLocked) {
+                                    "前置步骤：放行「受限设置」（开关灰掉时必看）"
+                                } else {
+                                    "受限设置放行说明（已授权可忽略）"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { restrictedExpanded = !restrictedExpanded }) {
+                                Text(if (restrictedExpanded) "收起" else "展开")
+                            }
+                        }
+                        if (restrictedExpanded) {
+                            Spacer(Modifier.height(6.dp))
+                            RestrictedSettingsStepsBody(
+                                romGuide = romGuide,
+                                onTryNotification = onOpenSystemSettings,
+                                onTryAccessibility = onOpenAccessibilitySettings,
+                                onOpenAppDetails = onOpenAppDetails,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------ 后台保活异常提醒（按当前 ROM 给出准确方案）
             if (state.listenerNeedsAttention) {
                 Card(
                     Modifier
@@ -137,22 +243,42 @@ fun NotificationSetupScreen(
                 ) {
                     Column(Modifier.padding(16.dp)) {
                         Text(
-                            "⚠️ 通知使用权已授权，但系统没有把我们拉起来",
+                            "⚠️ 通知服务暂时未连上系统",
                             style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "小米/红米上很常见，App 更新之后尤其容易出现。三步解决：\n" +
-                                "1. 设置 → 应用设置 → 应用管理 → 我的账本 → **自启动 = 允许**\n" +
-                                "2. 同一页 → **省电策略 = 无限制**\n" +
-                                "3. 回本页把「通知使用权」**关掉再打开**，或重启手机\n\n" +
-                                "上次连上：" + state.listenerLastConnectedText,
+                            "权限已授予，但系统当前限制了后台连接（常见于应用更新或省电清理后）。" +
+                                "按 ${romGuide.rom.shortLabel} 建议排查：",
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        Spacer(Modifier.height(6.dp))
+                        romGuide.keepAliveSteps.forEachIndexed { idx, line ->
+                            Step("${idx + 1}", line)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "上次连接：${state.listenerLastConnectedText}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (romGuide.supportsAutostartShortcut) {
+                                Button(onClick = { onOpenAutostartSettings(selectedRom) }) {
+                                    Text("去开自启动")
+                                }
+                            }
+                            OutlinedButton(onClick = onOpenBatterySettings) {
+                                Text("忽略电池优化")
+                            }
+                        }
                     }
                 }
             }
 
+            // ------------------------------------------------ 通知使用权状态与直达
             val granted = state.notificationAccessGranted
             Card(
                 Modifier.fillMaxWidth(),
@@ -172,25 +298,60 @@ fun NotificationSetupScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "这是系统的敏感权限，App 不能自己申请，必须你手动去设置里勾选。",
+                        if (granted) {
+                            "系统已授权监听支付通知。开启微信/支付宝消息提醒后即可实时入账。"
+                        } else {
+                            "点下方按钮会直接跳到「我的账本」通知开关页（部分机型为权限列表），打开开关即可。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    if (!granted) {
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = onOpenSystemSettings) { Text("去开启通知使用权") }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!granted) {
+                            Button(onClick = onOpenSystemSettings) { Text("去开启通知使用权") }
+                        } else {
+                            OutlinedButton(onClick = onOpenSystemSettings) { Text("查看通知使用权") }
+                        }
+                        if (romGuide.needsRestrictedSettings && !granted) {
+                            OutlinedButton(onClick = onOpenAppDetails) { Text("受限设置") }
+                        }
                     }
                 }
             }
 
             Spacer(Modifier.height(16.dp))
 
-            // ------------------------------------------------ 教程
+            // ------------------------------------------------ 分机型开启步骤 + 微信/支付宝通知直达
             SectionTitle("开启步骤")
-            Step("1", "点上面的「去开启通知使用权」，系统会打开「通知使用权」列表")
-            Step("2", "在列表里找到「我的账本」，把开关打开（系统可能弹确认框）")
-            Step("3", "打开微信：我 → 设置 → 新消息通知（关着的话收不到通知，也就记不了账）")
-            Step("4", "打开支付宝：我的 → 设置 → 通用 → 新消息通知")
-            Step("5", "建议把本 App 加入电池优化白名单，否则后台被杀会漏记")
+            romGuide.notificationSteps.forEachIndexed { idx, stepText ->
+                Step("${idx + 1}", stepText)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenWechatNotificationSettings) {
+                    Text("检查微信通知")
+                }
+                OutlinedButton(onClick = onOpenAlipayNotificationSettings) {
+                    Text("检查支付宝通知")
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SectionTitle("后台保活建议（防漏记）")
+            romGuide.keepAliveSteps.forEachIndexed { idx, stepText ->
+                Step("${idx + 1}", stepText)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenBatterySettings) {
+                    Text(if (state.batteryExempt) "电池优化已豁免" else "忽略电池优化")
+                }
+                if (romGuide.supportsAutostartShortcut) {
+                    OutlinedButton(onClick = { onOpenAutostartSettings(selectedRom) }) {
+                        Text("去开自启动")
+                    }
+                }
+            }
 
             Spacer(Modifier.height(12.dp))
             Card(
@@ -200,21 +361,17 @@ fun NotificationSetupScreen(
                 ),
             ) {
                 Column(Modifier.padding(14.dp)) {
-                    Text("它到底读了什么", style = MaterialTheme.typography.labelLarge)
-                    Spacer(Modifier.height(6.dp))
+                    Text("隐私说明", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        "只读取微信/支付宝的支付通知内容（金额、商户）用来自动记账；" +
-                            "不读其他应用的通知，不联网上传，不需要你的微信/支付宝账号密码，" +
-                            "也不逆向它们的接口 —— 所以不存在账号被风控的风险。",
+                        "仅在手机本地识别微信、支付宝的收付款通知，不读取普通聊天内容，不联网上传，也不需要账号密码。" +
+                            "开启免密补全后，会在付款瞬间临时核对同时间段的银行或消费订单通知，用完即弃、不留原文。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
-
-            // 渠道开关和余额都挪到「绑定中心」了 —— 那里是绑定的统一入口，
-            // 这一页只负责「权限 / 教程 / 自检 / 内部转账配对」这些通知子系统自己的事。
+            Spacer(Modifier.height(12.dp))
             Card(
                 Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -223,7 +380,7 @@ fun NotificationSetupScreen(
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Text(
-                        "要开启微信/支付宝的自动记账、或填写它们的余额，请到「绑定中心」。",
+                        "开启或关闭微信、支付宝自动记账，以及修改账户余额，请到「绑定中心」。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -231,10 +388,234 @@ fun NotificationSetupScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // ------------------------------------------------ 自检
-            SectionTitle("自检")
+            // ------------------------------------------------ 无障碍支付页静默读取（可选增强）
+            SectionTitle("无障碍读取支付页（推荐增强）")
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = when {
+                        state.accessibilityConnected -> MaterialTheme.colorScheme.secondaryContainer
+                        state.accessibilityEnabledInSystem -> MaterialTheme.colorScheme.errorContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                ),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        when {
+                            state.accessibilityConnected -> "✅ 支付页无障碍服务运行中"
+                            state.accessibilityEnabledInSystem -> "⚠️ 无障碍已开启，但服务当前被系统断开"
+                            else -> "⚪ 未开启无障碍读取（可选增强）"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (state.accessibilityEnabledInSystem && !state.accessibilityConnected) {
+                            "系统在省电清理或应用更新后偶尔会断开无障碍。请先确保电池优化设为无限制并允许自启动，再进无障碍把「我的账本（支付页自动记账）」关掉重开即可。"
+                        } else {
+                            "微信通知常只显示金额，不含真实商户名、付款卡和发红包金额。开启后可在付款时静默补全店名、红包金额，并将付款方式写入备注，全程无弹窗打扰。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onOpenAccessibilitySettings) {
+                            Text(if (state.accessibilityEnabledInSystem) "查看无障碍设置" else "去开启无障碍")
+                        }
+                        OutlinedButton(onClick = onOpenAppDetails) {
+                            Text("受限设置")
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SectionTitle("无障碍开启路径（${romGuide.rom.shortLabel}）")
+            if (romGuide.needsRestrictedSettings) {
+                Step("1", "若系统提示「受限设置」导致开关灰掉：${romGuide.restrictedSettingsPath}")
+                Step("2", "点上方「去开启无障碍」，依次进入：${romGuide.accessibilityPath}")
+                Step("3", "开启后付款或发红包会自动补全详情；也可点下方自检按钮提前测试。")
+            } else {
+                Step("1", "点上方「去开启无障碍」，依次进入：${romGuide.accessibilityPath}")
+                Step("2", "开启后付款或发红包会自动补全详情；也可点下方自检按钮提前测试。")
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                ),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("无障碍读取边界", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "仅作用于微信和支付宝的支付、红包、转账和账单详情页；不读取聊天内容，不读取密码框，不申请模拟点击权限，不弹悬浮窗，全部在本地完成。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("启用支付页静默读取", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "可随时在这里临时暂停，无需到系统设置里关闭无障碍。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.accessibilityCaptureEnabled,
+                    onCheckedChange = onToggleAccessibilityCapture,
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // ------------------------------------------------ 免密支付商户补全（三层离线增强）
+            SectionTitle("免密支付商户补全（三层离线增强）")
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (state.usageStatsGranted) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                ),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        if (state.usageStatsGranted) {
+                            "✅ 免密商户补全已全部就绪"
+                        } else {
+                            "⚪ 前台免密识别未开启（前两项已默认生效）"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "免密扣款不会弹出收银台，通知往往只有金额。本功能通过三种本地方式自动补全店名与扣款卡：\n" +
+                            "1. 自动对照同时间收到的银行通知、扣款短信或外卖/打车订单通知；\n" +
+                            "2. 识别微信小程序顶部标题（如瑞幸、美团），不读取页面与聊天；\n" +
+                            "3. 可选开启「使用情况访问」，仅在免密通知缺少店名时看一眼当前前台应用，平时零耗电。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onOpenUsageAccessSettings) {
+                            Text(if (state.usageStatsGranted) "查看使用情况设置" else "去开启使用情况访问")
+                        }
+                        OutlinedButton(onClick = onOpenAppDetails) {
+                            Text("受限设置")
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("启用免密支付商户补全", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "开启后会自动把免密扣款里的「微信支付/支付宝」补全为具体消费商户。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.passwordlessEnrichEnabled,
+                    onCheckedChange = onTogglePasswordlessEnrich,
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onSelfCheckAccessibility) {
+                Text("自检：模拟微信支付页入账")
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("无障碍页面诊断", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "默认关闭。仅记录微信/支付宝支付页的识别结果（不记录聊天），便于排查漏记。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.accessibilityDiagnostics,
+                    onCheckedChange = onToggleAccessibilityDiagnostics,
+                )
+            }
+
+            if (state.accessibilityLog.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                state.accessibilityLog.take(10).forEach { entry ->
+                    Card(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (entry.verdict == "未命中") {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                        ),
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(
+                                "${entry.appName} · ${entry.title} · ${entry.verdict}",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(entry.text.take(100), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                entry.reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val a11yClipboard = LocalClipboardManager.current
+                    TextButton(onClick = {
+                        val dump = state.accessibilityLog.joinToString("\n") { e ->
+                            "[无障碍:${e.appName}] ${e.title} | ${e.text} | ${e.verdict} | ${e.reason}"
+                        }
+                        a11yClipboard.setText(AnnotatedString(dump))
+                        onDiagnosticsCopied()
+                    }) { Text("复制无障碍诊断") }
+                    TextButton(onClick = onClearAccessibilityLog) { Text("清空") }
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // ------------------------------------------------ 功能自检
+            SectionTitle("功能自检")
             Text(
-                "真机上不好随便造一条微信通知，这里点一下会走一遍「通知 → 解析 → 记账」的完整链路，",
+                "点击下方按钮模拟一条微信或支付宝通知，快速确认自动记账是否正常工作。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -247,7 +628,7 @@ fun NotificationSetupScreen(
                         "微信支付",
                         "微信支付凭证：已支付¥3.50 向「自检商户」付款",
                     )
-                }) { Text("模拟一条微信支出") }
+                }) { Text("模拟微信支出") }
                 OutlinedButton(onClick = {
                     showSelfCheck = true
                     onSelfCheck(
@@ -255,20 +636,19 @@ fun NotificationSetupScreen(
                         "支付宝",
                         "支付宝：收款到账 ¥20.00",
                     )
-                }) { Text("模拟一条支付宝收入") }
+                }) { Text("模拟支付宝收入") }
             }
             if (showSelfCheck) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "自检结果会显示在这一页顶部；也可以回流水页看这条记录是否出现。",
+                    "结果已显示在本页顶部，也可返回流水页查看测试记录。",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
 
             Spacer(Modifier.height(12.dp))
             Text(
-                "下面两个是噪音样本：它们都应该被忽略或记成待确认，绝不该变成正常账目。" +
-                    "以前聊天消息里提到金额就会被记成支出，现在不会了。",
+                "防误记测试：普通聊天里提到金额会自动忽略，无金额红包通知会记为「待确认」。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -277,11 +657,11 @@ fun NotificationSetupScreen(
                 OutlinedButton(onClick = {
                     showSelfCheck = true
                     onSelfCheck(AccountType.WECHAT, "张三", "我转你 50 元，明天还你")
-                }) { Text("模拟一条聊天消息") }
+                }) { Text("模拟聊天消息") }
                 OutlinedButton(onClick = {
                     showSelfCheck = true
                     onSelfCheck(AccountType.WECHAT, "微信", "[微信红包]恭喜发财，大吉大利")
-                }) { Text("模拟一条红包通知") }
+                }) { Text("模拟红包通知") }
             }
 
             Spacer(Modifier.height(20.dp))
@@ -289,9 +669,7 @@ fun NotificationSetupScreen(
             // ------------------------------------------------ 发送方白名单
             SectionTitle("支付通知的来源白名单")
             Text(
-                "先按发送方筛一道：聊天消息的标题是联系人昵称或群名，支付通知的标题是「微信支付」" +
-                    "这类固定字样。只有标题命中白名单（或正文出现「已支付」这类平台措辞）的通知才会被解析，" +
-                    "其余一律忽略 —— 所以聊天消息不会再被记成账。",
+                "先按发送方筛一道：只识别来自白名单（或含明确收付款措辞）的通知，普通好友聊天与群消息会被自动忽略。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -310,42 +688,10 @@ fun NotificationSetupScreen(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                "如果真实的支付通知没被识别，打开下面的诊断看到它的标题后，一键加进来即可。",
+                "若真实支付通知被忽略，可打开下方通知诊断查看标题后一键放行。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-
-            Spacer(Modifier.height(16.dp))
-
-            // ------------------------------------------------ 渠道白名单（比标题硬）
-            SectionTitle("通知渠道白名单")
-            Text(
-                "渠道比标题更可靠：微信支付的通知走它自己的渠道，和聊天消息根本不是一个渠道。" +
-                    "标题会被版本改得面目全非，渠道 id 稳定得多。渠道 id 可以从下面的诊断里看到。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            if (state.notifChannels.isEmpty()) {
-                Text(
-                    "（还没有添加渠道 —— 从诊断里挑一条支付通知，点它下面的「这个渠道也当成支付通知」）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                state.notifChannels.forEach { id ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(id, style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { onRemoveChannel(id) }) { Text("移除") }
-                    }
-                }
-            }
 
             Spacer(Modifier.height(20.dp))
 
@@ -359,8 +705,7 @@ fun NotificationSetupScreen(
                 Column(Modifier.weight(1f)) {
                     Text("记录收到的通知与判定结果", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "默认关闭。打开后会把微信/支付宝通知的标题与正文（截断）记在本机，" +
-                            "用来排查「为什么这条没记上」。",
+                        "默认关闭。开启后会在本地保留近期微信/支付宝通知的标题和判定结果，方便排查漏记原因。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -402,19 +747,12 @@ fun NotificationSetupScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            // 渠道 id：比标题更硬的结构性信号（微信支付有独立渠道），
-                            // 显示出来一是排查方便，二是将来做渠道白名单要靠它
                             if (entry.channelId.isNotBlank()) {
                                 Text(
                                     "渠道：" + entry.channelId,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (entry.channelId !in state.notifChannels) {
-                                    TextButton(onClick = { onAddChannel(entry.channelId) }) {
-                                        Text("这个渠道也当成支付通知")
-                                    }
-                                }
                             }
                             if (entry.verdict == "已忽略" && entry.title.isNotBlank() &&
                                 entry.title !in state.notifSenders
@@ -427,8 +765,6 @@ fun NotificationSetupScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // 复制出来贴给我（或自己对照着加白名单）——
-                    // 我没法凭空知道每个微信版本的通知长什么样，只能靠真实样本补规则
                     val clipboard = LocalClipboardManager.current
                     TextButton(onClick = {
                         val dump = state.notifLog.joinToString("\n") { e ->
@@ -442,16 +778,16 @@ fun NotificationSetupScreen(
             } else if (state.notifDiagnostics) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "还没有记录。去微信付一笔（或让朋友发条消息），再回到这里看。",
+                    "暂无记录。完成一笔微信或支付宝交易后再回来查看。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            Spacer(Modifier.height(20.dp))
             SectionTitle("内部转账配对")
             Text(
-                "同步来的校园卡充值，和微信/支付宝那边的支出如果是同一笔钱，" +
-                    "会被自动识别成内部转账，并从收支统计里剔除，避免同一笔钱算两次。" +
-                    "刚开启通知、或以后导入账单之后，点下面可以把之前没配上的补一遍。",
+                "校园卡充值与微信/支付宝对应的扣款会自动配对为内部转账，避免在收支统计里重复计算。新开自动记账或导入历史账单后，可点此重新配对一次。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -460,6 +796,7 @@ fun NotificationSetupScreen(
 
             Spacer(Modifier.height(32.dp))
         }
+    }
     }
 }
 
@@ -477,7 +814,7 @@ private fun SectionTitle(text: String) {
 private fun Step(index: String, text: String) {
     Row(Modifier.padding(vertical = 3.dp)) {
         Text(
-            index + ".",
+            "$index.",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(end = 8.dp),

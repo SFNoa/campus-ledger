@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +60,19 @@ fun LoginScreen(
     var remember by remember { mutableStateOf(true) }
     var captcha by remember { mutableStateOf("") }
     var showWebLogin by remember { mutableStateOf(false) }
+    var awaitingWebVerify by remember { mutableStateOf(false) }
+
+    // 网页登录拿到 token 后先等查卡校验结束：成功才退回，失败则留在本页展示错误
+    LaunchedEffect(awaitingWebVerify, state.loading, state.loggedIn, state.error) {
+        if (awaitingWebVerify && !state.loading) {
+            awaitingWebVerify = false
+            if (state.loggedIn && state.error == null) {
+                onBack?.invoke()
+            }
+        }
+    }
+
+    val schoolLabel = state.schoolName.ifBlank { "中南大学" }
 
     // 验证码图片：学校 2026-10 更新登录页后变成必填
     val captchaBitmap = remember(state.captchaImage) {
@@ -68,9 +83,11 @@ fun LoginScreen(
         }
     }
 
+    AkBackground(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -82,8 +99,13 @@ fun LoginScreen(
         Text("绑定校园卡", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(6.dp))
         Text(
-            "用中南大学统一身份认证登录，自动同步校园卡收支流水。\n" +
-                "这一步可以跳过 —— 微信/支付宝的自动记账和手动记账都不依赖它。",
+            buildString {
+                append("使用${schoolLabel}统一身份认证登录，自动同步校园卡余额与消费记录。\n")
+                if (!state.schoolVerified) {
+                    append("当前院校使用标准模板/自定义配置，若密码登录提示表单不匹配，可直接点下方「改用网页登录」。\n")
+                }
+                append("也可以先跳过，不影响微信、支付宝自动记账和手动记账。")
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -137,7 +159,7 @@ fun LoginScreen(
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = remember, onCheckedChange = { remember = it })
-            Text("在本机记住密码（Android Keystore 加密保存）")
+            Text("在本机加密记住密码")
         }
 
         Spacer(Modifier.height(20.dp))
@@ -147,7 +169,7 @@ fun LoginScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
-                "学校要求短信验证？用网页登录 →",
+                "需要短信验证或图形验证？改用网页登录 →",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -155,17 +177,12 @@ fun LoginScreen(
         if (showWebLogin && state.webLoginUrl.isNotBlank()) {
             CampusWebLoginDialog(
                 startUrl = state.webLoginUrl,
-                // 只有中南大学一所，先写死；接第二所学校时跟着 SchoolProfile 走
-                serviceUrl = "https://ecard.csu.edu.cn/berserker-auth/cas/login/wisedu" +
-                    "?targetUrl=https://ecard.csu.edu.cn/plat-pc/?name=loginTransit",
-                ecardHost = "ecard.csu.edu.cn",
+                serviceUrl = state.webServiceUrl.ifBlank { state.webLoginUrl },
+                ecardHost = state.ecardHost,
                 onToken = { t ->
                     showWebLogin = false
+                    awaitingWebVerify = true
                     onWebToken(t)
-                    // 弹窗拿到 token 就直接退回上一页（绑定中心 → 再退就是主界面）。
-                    // 不依赖 state.loggedIn 的变化：解除绑定后它一直是 true，
-                    // 状态不变，靠它触发的 LaunchedEffect pop 就永远不会执行。
-                    onBack?.invoke()
                 },
                 onDismiss = { showWebLogin = false },
             )
@@ -177,7 +194,7 @@ fun LoginScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
-                "登录被冷却锁住了？点这里立即重置",
+                "提示冷却中？重置登录冷却",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -227,10 +244,10 @@ fun LoginScreen(
 
         Spacer(Modifier.height(20.dp))
         Text(
-            "说明：密码只在你手机上加密保存，不会上传到任何服务器；" +
-                "同步时会直接向 ca.csu.edu.cn 与 ecard.csu.edu.cn 发请求。",
+            "隐私说明：账号与登录状态仅加密保存在本机，不会上传到任何第三方服务器；同步时直接连接${schoolLabel}官方系统。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
     }
 }

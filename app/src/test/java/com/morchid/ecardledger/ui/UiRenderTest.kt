@@ -67,7 +67,7 @@ class UiRenderTest {
 
     private fun homeState(entries: List<LedgerEntry>) = UiState(
         loggedIn = true,
-        username = "8207260917",
+        username = "2026000001",
         card = card,
         entries = entries,
         lastSync = "2026-09-28 13:00",
@@ -554,7 +554,7 @@ class UiRenderTest {
         localUsername = "testuser",
         notificationAccessGranted = true,
         loggedIn = true,
-        username = "8207260917",
+        username = "2026000001",
     )
 
     @Test
@@ -602,7 +602,7 @@ class UiRenderTest {
     // ------------------------------------------------ 绑定中心
 
     private fun bindingState(loggedIn: Boolean = false) =
-        accountState(entries()).copy(loggedIn = loggedIn, username = "8207260917", schoolName = "中南大学")
+        accountState(entries()).copy(loggedIn = loggedIn, username = "2026000001", schoolName = "中南大学")
 
     @Test
     fun `绑定中心未绑校园卡时给出绑定入口并说明可以不绑`() {
@@ -621,7 +621,7 @@ class UiRenderTest {
             EcardLedgerTheme { BindingCenterScreen(state = bindingState(loggedIn = true)) }
         }
         compose.onNodeWithText("已绑定", substring = true).assertExists()
-        compose.onNodeWithText("8207260917", substring = true).assertExists()
+        compose.onNodeWithText("2026000001", substring = true).assertExists()
         compose.onNodeWithText("解除绑定").assertIsDisplayed()
     }
 
@@ -807,5 +807,347 @@ class UiRenderTest {
         compose.onNodeWithText("取消").performClick()
 
         assertEquals("取消之后不该删任何东西", null, deleted)
+    }
+
+    @Test
+    fun `通知设置页展示免密三层补全入口与使用情况访问权限状态`() {
+        var openedUsage = 0
+        compose.setContent {
+            EcardLedgerTheme {
+                NotificationSetupScreen(
+                    state = accountState(entries()).copy(
+                        notificationAccessGranted = true,
+                        usageStatsGranted = false,
+                        passwordlessEnrichEnabled = true,
+                    ),
+                    onBack = {},
+                    onRefresh = {},
+                    onOpenSystemSettings = {},
+                    onSelfCheck = { _, _, _ -> },
+                    onRebuildPairs = {},
+                    onOpenUsageAccessSettings = { openedUsage++ },
+                    onDismissNotice = {},
+                )
+            }
+        }
+        compose.onNodeWithText("免密支付商户补全（三层离线增强）").assertExists()
+        compose.onNodeWithText("去开启使用情况访问").performScrollTo().performClick()
+        assertEquals(1, openedUsage)
+    }
+
+    @Test
+    fun `统计页支持月度年度切换、一级分类下钻二级与支出排行展示`() {
+        val list = listOf(
+            entries()[0].copy(category = "餐饮/食堂", amountCents = 1500),
+            entries()[1].copy(category = "餐饮/外卖", amountCents = 3000, merchant = "美团外卖"),
+        )
+        compose.setContent {
+            EcardLedgerTheme { StatsScreen(list) }
+        }
+        compose.onNodeWithText("月度").assertExists()
+        compose.onNodeWithText("年度").assertExists()
+        compose.onNodeWithText("收支趋势").performScrollTo().assertExists()
+        compose.onNodeWithText("支出排行").performScrollTo().assertExists()
+        // 点击一级分类「餐饮 ▸」展开二级分类明细
+        compose.onNodeWithText("餐饮 ▸").performScrollTo().performClick()
+        compose.onNodeWithText("↳ 外卖").assertExists()
+        compose.onNodeWithText("↳ 食堂").assertExists()
+    }
+
+    @Test
+    fun `绑定中心展示自定义账户管理区与新增入口`() {
+        val custom = Account("other-1", "招行储蓄卡", AccountType.OTHER, balanceCents = 50_000)
+        compose.setContent {
+            EcardLedgerTheme {
+                BindingCenterScreen(
+                    state = bindingState().copy(accounts = bindingState().accounts + custom),
+                )
+            }
+        }
+        compose.onNodeWithText("自定义账户").performScrollTo().assertExists()
+        compose.onNodeWithText("+ 新增账户").assertExists()
+        compose.onNodeWithText("招行储蓄卡").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `统计页展示每日峰值、收支趋势可展开各月精确数额、标签支出与余额趋势期初期末`() {
+        val list = listOf(
+            entries()[0].copy(category = "餐饮/食堂", amountCents = 1500, tags = listOf("宿舍AA")),
+            entries()[1].copy(category = "餐饮/外卖", amountCents = 3000, merchant = "美团外卖", tags = listOf("报销")),
+            entries()[2],
+        )
+        compose.setContent {
+            EcardLedgerTheme {
+                StatsScreen(
+                    entries = list,
+                    accounts = listOf(
+                        Account("campus:csu", "校园卡", AccountType.CAMPUS_CARD, balanceCents = 13_830, balanceManual = false),
+                        Account(AccountIds.WECHAT, "微信", AccountType.WECHAT, balanceCents = 5_000, balanceManual = true),
+                    ),
+                    accountBalances = mapOf("campus:csu" to 13_830L, AccountIds.WECHAT to 5_000L),
+                )
+            }
+        }
+        compose.onNodeWithText("有消费日均", substring = true).assertExists()
+        compose.onNodeWithText("标签支出").performScrollTo().assertExists()
+        compose.onNodeWithText("#报销（1 笔）").performScrollTo().assertExists()
+        compose.onNodeWithText("展开各月精确数额 ▾").performScrollTo().performClick()
+        compose.onNodeWithText("月结余").performScrollTo().assertExists()
+        compose.onNodeWithText("余额趋势").performScrollTo().assertExists()
+        compose.onNodeWithText("期初余额").performScrollTo().assertExists()
+        compose.onNodeWithText("期末余额").performScrollTo().assertExists()
+        compose.onNodeWithText("净变化").performScrollTo().assertExists()
+        compose.onNodeWithText("区间：最低", substring = true).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `我的页展示分类与自定义标签管理并支持删除自定义项`() {
+        var removedTag: String? = null
+        var removedCat: String? = null
+        compose.setContent {
+            EcardLedgerTheme {
+                ProfileScreen(
+                    state = profileState().copy(
+                        userTags = listOf("报销", "宿舍AA"),
+                        customCategories = listOf("娱乐/桌游"),
+                    ),
+                    actions = ProfileActions(
+                        onRemoveUserTag = { removedTag = it },
+                        onRemoveCustomCategory = { removedCat = it },
+                    ),
+                )
+            }
+        }
+        compose.onNodeWithText("分类与自定义标签").performScrollTo().assertExists()
+        compose.onNodeWithText("#报销 ×").performScrollTo().performClick()
+        compose.onNodeWithText("娱乐/桌游 ×").performScrollTo().performClick()
+        assertEquals("报销", removedTag)
+        assertEquals("娱乐/桌游", removedCat)
+    }
+
+    @Test
+    fun `自动记账设置页支持按手机品牌切换本机教学与微信通知快捷检查`() {
+        var checkedWechat = 0
+        compose.setContent {
+            EcardLedgerTheme {
+                NotificationSetupScreen(
+                    state = accountState(entries()).copy(notificationAccessGranted = false),
+                    onBack = {},
+                    onRefresh = {},
+                    onOpenSystemSettings = {},
+                    onOpenWechatNotificationSettings = { checkedWechat++ },
+                    onSelfCheck = { _, _, _ -> },
+                    onRebuildPairs = {},
+                    onDismissNotice = {},
+                    initialRom = DeviceRom.HYPEROS,
+                )
+            }
+        }
+        compose.onNodeWithText("当前系统教程：小米 HyperOS", substring = true).assertExists()
+        compose.onNodeWithText("检查微信通知").performScrollTo().performClick()
+        assertEquals(1, checkedWechat)
+
+        compose.onNodeWithText("切换品牌").performScrollTo().performClick()
+        compose.onNodeWithText("vivo/iQOO").performClick()
+        compose.onNodeWithText("当前系统教程：vivo / iQOO OriginOS", substring = true).assertExists()
+        compose.onNodeWithText("已下载的服务", substring = true).performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `自动记账设置页在未授权时展示受限设置前置三步入口并可直达应用信息`() {
+        var openedDetails = 0
+        compose.setContent {
+            EcardLedgerTheme {
+                NotificationSetupScreen(
+                    state = accountState(entries()).copy(
+                        notificationAccessGranted = false,
+                        accessibilityEnabledInSystem = false,
+                    ),
+                    onBack = {},
+                    onRefresh = {},
+                    onOpenSystemSettings = {},
+                    onOpenAppDetails = { openedDetails++ },
+                    onSelfCheck = { _, _, _ -> },
+                    onRebuildPairs = {},
+                    onDismissNotice = {},
+                    initialRom = DeviceRom.HYPEROS,
+                )
+            }
+        }
+        compose.onNodeWithText("前置步骤：放行「受限设置」", substring = true).assertExists()
+        compose.onNodeWithText("① 试开通知").performScrollTo().assertExists()
+        compose.onNodeWithText("② 打开应用信息（允许受限设置）").performScrollTo().performClick()
+        assertEquals(1, openedDetails)
+    }
+
+    @Test
+    fun `绑定中心展示校园卡状态提示与多院校选择及自定义院校表单`() {
+        var renewed = 0
+        compose.setContent {
+            EcardLedgerTheme {
+                BindingCenterScreen(
+                    state = bindingState(loggedIn = true).copy(
+                        cardStatus = LedgerRepository.CardStatusSummary(
+                            cardName = "校园卡",
+                            frozen = true,
+                            lost = false,
+                            pendingBalanceCents = 3500L,
+                        ),
+                    ),
+                    actions = BindingActions(onRenewCampusWebLogin = { renewed++ }),
+                )
+            }
+        }
+        compose.onNodeWithText("已冻结", substring = true).assertExists()
+        compose.onNodeWithText("待圈存", substring = true).assertExists()
+        compose.onNodeWithText("补拉近 1 年历史").assertExists()
+        compose.onNodeWithText("网页登录续签").performClick()
+        assertEquals(1, renewed)
+    }
+
+    @Test
+    fun `绑定中心未绑时可选内置同型高校并展开自定义院校配置`() {
+        compose.setContent {
+            EcardLedgerTheme {
+                BindingCenterScreen(state = bindingState(loggedIn = false))
+            }
+        }
+        compose.onNodeWithText("添加高校").performClick()
+        compose.onNodeWithText("武汉大学").assertExists()
+        compose.onNodeWithText("已实测").assertExists()
+        compose.onNodeWithText("+ 添加自定义高校").performClick()
+        compose.onNodeWithText("测试连接").performScrollTo().assertExists()
+        compose.onNodeWithText("保存并去登录").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `我的页展示CSV导出与AES加密备份恢复面板并支持展开密码区`() {
+        compose.setContent {
+            EcardLedgerTheme {
+                ProfileScreen(state = profileState())
+            }
+        }
+        compose.onNodeWithText("数据导出与离线备份").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("导出 CSV 账单").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("加密全量备份").performScrollTo().performClick()
+        compose.onNodeWithText("选择保存位置并备份").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("从加密备份恢复").performScrollTo().performClick()
+        compose.onNodeWithText("合并恢复（保留现有数据）").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("覆盖恢复（清空后还原）").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `绑定中心自定义银行卡展示自动归账识别结果与尾号匹配入口`() {
+        val bankCard = Account(
+            id = "other-cmb-1234",
+            name = "招行储蓄卡(1234)",
+            type = AccountType.OTHER,
+            balanceCents = 150000L,
+            balanceManual = true,
+            enabled = true,
+        )
+        compose.setContent {
+            EcardLedgerTheme {
+                BindingCenterScreen(
+                    state = bindingState(loggedIn = false).copy(
+                        accounts = bindingState(loggedIn = false).accounts + bankCard,
+                    ),
+                )
+            }
+        }
+        compose.onNodeWithText("自动归账：招商银行储蓄卡 · 尾号 1234").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("匹配尾号").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("按付款方式归类历史微信/支付宝账目").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `深青暗色底色下二级页统一顶栏与账目列表可正常渲染`() {
+        compose.setContent {
+            EcardLedgerTheme(base = AkBase.DARK, accent = AkAccent.AZURE) {
+                BindingCenterScreen(state = bindingState(loggedIn = false))
+            }
+        }
+        compose.onNodeWithText("绑定中心").assertIsDisplayed()
+        compose.onNodeWithText("BINDINGS").assertIsDisplayed()
+        compose.onNodeWithText("返回").assertIsDisplayed()
+    }
+
+    @Test
+    fun `导入页与自动记账设置页接入统一顶栏且保留返回与标题`() {
+        compose.setContent {
+            EcardLedgerTheme(base = AkBase.FROST, accent = AkAccent.AQUA) {
+                ImportScreen(state = accountState(entries()))
+            }
+        }
+        compose.onNodeWithText("导入官方账单").assertIsDisplayed()
+        compose.onNodeWithText("BILL IMPORT").assertIsDisplayed()
+        compose.onNodeWithText("返回").assertIsDisplayed()
+    }
+
+    @Test
+    fun `底部轻提示条展示消息并支持点击关闭`() {
+        var dismissed = 0
+        compose.setContent {
+            EcardLedgerTheme {
+                AkToastBanner(
+                    message = "已保存并同步归类 3 条历史账目",
+                    onDismiss = { dismissed++ },
+                )
+            }
+        }
+        compose.onNodeWithText("已保存并同步归类 3 条历史账目").assertIsDisplayed()
+        compose.onNodeWithText("×").performClick()
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun `资产页支持隐私掩码隐藏余额、点击今日明细编辑与点击账户跳流水`() {
+        var toggled = 0
+        var openedEntry: LedgerEntry? = null
+        var jumpedAccount: String? = "INIT"
+        val todayEntry = entries().first()
+        compose.setContent {
+            EcardLedgerTheme {
+                AssetScreen(
+                    state = accountState(entries()).copy(
+                        todayEntries = listOf(todayEntry),
+                        balanceHidden = true,
+                    ),
+                    actions = AssetActions(
+                        onToggleBalanceHidden = { toggled++ },
+                        onOpenEntry = { openedEntry = it },
+                        onOpenLedger = { jumpedAccount = it },
+                    ),
+                )
+            }
+        }
+        // 隐私掩码生效：总资产与各账户余额隐藏为 ****
+        compose.onNodeWithText("****").assertExists()
+        compose.onNodeWithText("显示").performClick()
+        assertEquals(1, toggled)
+
+        // 点击今日明细直接触发编辑回调
+        compose.onNodeWithText(todayEntry.merchant).performScrollTo().performClick()
+        assertEquals(todayEntry.orderId, openedEntry?.orderId)
+
+        // 点击账户行直达该账户流水
+        compose.onNodeWithText("微信").performScrollTo().performClick()
+        assertEquals(AccountIds.WECHAT, jumpedAccount)
+    }
+
+    @Test
+    fun `流水页存在待确认记录时展示逐条快速处理入口且队列过滤正确`() {
+        val r1 = entries()[0].copy(orderId = "R1", kind = LedgerRepository.KIND_NEEDS_REVIEW, amountCents = 0)
+        val r2 = entries()[1].copy(orderId = "R2", kind = LedgerRepository.KIND_NEEDS_REVIEW, amountCents = 0)
+        val all = listOf(r1, r2, entries()[2])
+        assertEquals(listOf("R2"), nextReviewQueue(all, setOf("R1")).map { it.orderId })
+
+        compose.setContent {
+            EcardLedgerTheme {
+                LedgerScreen(state = accountState(all))
+            }
+        }
+        compose.onNodeWithText("有 2 条待确认记录（未读到金额）").assertExists()
+        compose.onNodeWithText("逐条快速处理 ›").assertExists()
     }
 }

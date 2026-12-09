@@ -11,6 +11,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,7 +59,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.morchid.ecardledger.data.AccountIds
 import com.morchid.ecardledger.data.AccountType
+import com.morchid.ecardledger.data.AutoCategory
+import com.morchid.ecardledger.data.BackupManager
+import com.morchid.ecardledger.data.EntryTags
 import com.morchid.ecardledger.data.ImageStore
+import com.morchid.ecardledger.data.LedgerRepository
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -81,6 +90,17 @@ data class ProfileActions(
     val onSetBudget: (String) -> Unit = {},
     /** 切换花费方式：省钱计划 / 自由支出（额度保留） */
     val onSetBudgetMode: (Boolean) -> Unit = {},
+    /** 设置月度总预算 */
+    val onSetMonthlyBudget: (String) -> Unit = {},
+    /** 切换预算周期：每日 / 月度 */
+    val onSetBudgetPeriod: (LedgerRepository.BudgetPeriod) -> Unit = {},
+    val onAddCustomCategory: (topCategory: String, subCategory: String) -> Unit = { _, _ -> },
+    val onRemoveCustomCategory: (fullCategory: String) -> Unit = {},
+    val onAddUserTag: (tag: String) -> Unit = {},
+    val onRemoveUserTag: (tag: String) -> Unit = {},
+    val onExportCsv: (android.net.Uri) -> Unit = {},
+    val onExportEncryptedBackup: (android.net.Uri, String) -> Unit = { _, _ -> },
+    val onRestoreEncryptedBackup: (android.net.Uri, String, BackupManager.RestoreMode) -> Unit = { _, _, _ -> },
     val onChangePassword: (oldPassword: String, newPassword: String, confirm: String) -> Unit =
         { _, _, _ -> },
     val onLock: () -> Unit = {},
@@ -228,7 +248,7 @@ fun ProfileScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "账号只存在这台手机上 · LOCAL ONLY",
+                            "纯本地离线账号 · LOCAL ONLY",
                             color = Ak.TextFaint,
                             fontSize = 10.sp,
                             letterSpacing = 0.8.sp,
@@ -377,7 +397,20 @@ fun ProfileScreen(
                 state = state,
                 onSetBudget = actions.onSetBudget,
                 onSetBudgetMode = actions.onSetBudgetMode,
-                hint = "选「省钱计划」并填一个额度，资产页才会显示进度。",
+                onSetMonthlyBudget = actions.onSetMonthlyBudget,
+                onSetBudgetPeriod = actions.onSetBudgetPeriod,
+                hint = "可选每日计划或月度总预算，保存后资产页会实时显示剩余额度与日均可用。",
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // ---------------------------------------------- 分类与自定义标签管理
+            CategoryAndTagManagerPanel(
+                customCategories = state.customCategories,
+                userTags = state.userTags,
+                onAddCustomCategory = actions.onAddCustomCategory,
+                onRemoveCustomCategory = actions.onRemoveCustomCategory,
+                onAddUserTag = actions.onAddUserTag,
+                onRemoveUserTag = actions.onRemoveUserTag,
             )
             Spacer(Modifier.height(14.dp))
 
@@ -485,7 +518,7 @@ fun ProfileScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "改密码需要输入当前密码；忘了密码没有找回途径，只能清除 App 数据重来。",
+                            "修改密码需要验证当前密码。纯本地账号不支持找回密码，请妥善记住。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -516,6 +549,15 @@ fun ProfileScreen(
                         status = if (alipayOn) "已开启通知记账" else "未开启",
                         on = alipayOn,
                     )
+                    BindingLine(
+                        name = "无障碍增强",
+                        status = when {
+                            state.accessibilityConnected -> "运行中（支付页/红包）"
+                            state.accessibilityEnabledInSystem -> "已勾选待重连"
+                            else -> "未开启（可选）"
+                        },
+                        on = state.accessibilityConnected,
+                    )
 
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = actions.onOpenBindings, modifier = Modifier.fillMaxWidth()) {
@@ -526,7 +568,7 @@ fun ProfileScreen(
                         onClick = actions.onOpenNotificationSetup,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("通知自动记账设置")
+                        Text("自动记账权限与本机教程")
                     }
                     Spacer(Modifier.height(8.dp))
                     // 账单导入：通知抓不到红包/转账，官方账单才是完整来源
@@ -541,13 +583,23 @@ fun ProfileScreen(
 
             Spacer(Modifier.height(16.dp))
 
+            // ------------------------------------------------ 数据导出与加密备份/恢复
+            DataBackupPanel(
+                busy = state.backupBusy,
+                onExportCsv = actions.onExportCsv,
+                onExportEncryptedBackup = actions.onExportEncryptedBackup,
+                onRestoreEncryptedBackup = actions.onRestoreEncryptedBackup,
+            )
+
+            Spacer(Modifier.height(16.dp))
+
             // ------------------------------------------------ 锁定
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text("锁定", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "锁定后下次打开要重新输密码。绑定关系不会丢。",
+                        "锁定后再次打开需要输入密码，已绑定的账户与账目数据不会受影响。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -620,4 +672,453 @@ internal fun UiState.isChannelOn(type: AccountType): Boolean {
         else -> return false
     }
     return accountOf(id)?.enabled == true
+}
+
+/**
+ * 「我的」页内联管理自定义标签与自定义分类。
+ * 输入表单默认折叠，点「+ 新增标签 / + 新增分类」展开，避免页面冗长。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryAndTagManagerPanel(
+    customCategories: List<String>,
+    userTags: List<String>,
+    onAddCustomCategory: (String, String) -> Unit,
+    onRemoveCustomCategory: (String) -> Unit,
+    onAddUserTag: (String) -> Unit,
+    onRemoveUserTag: (String) -> Unit,
+) {
+    var addingTag by remember { mutableStateOf(false) }
+    var tagInput by remember { mutableStateOf("") }
+    var addingCat by remember { mutableStateOf(false) }
+    var selectedParentCat by remember { mutableStateOf("") }
+    var topCatInput by remember { mutableStateOf("") }
+    var subCatInput by remember { mutableStateOf("") }
+    val dismissKeyboard = rememberDismissKeyboard()
+
+    AkPanel(tag = "TAGS & CATS") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 14.dp)
+                    .background(Ak.accent),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("分类与自定义标签", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "内置已细化 12 大类、50+ 子类；可再补充自定义分类与 #标签，记账和筛选时随时可用。",
+            color = Ak.TextDim,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+        )
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("自定义标签（点 × 移除）", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            TextButton(onClick = { addingTag = !addingTag }) {
+                Text(if (addingTag) "收起" else "+ 新增标签", color = Ak.accent, fontSize = 12.sp)
+            }
+        }
+        if (userTags.isEmpty()) {
+            Text("暂无预设标签，点右上角「+ 新增标签」添加。", color = Ak.TextFaint, fontSize = 11.sp)
+        } else {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                userTags.forEach { tag ->
+                    val inter = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier
+                            .background(Ak.PanelHigh)
+                            .clickable(interactionSource = inter, indication = null) {
+                                onRemoveUserTag(tag)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                    ) {
+                        Text("#$tag ×", color = Ak.Text, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        if (addingTag) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = tagInput,
+                    onValueChange = { tagInput = it },
+                    label = { Text("标签名（如 宿舍AA、双十一）") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = {
+                        val clean = EntryTags.normalize(tagInput)
+                        if (clean.isNotEmpty()) {
+                            onAddUserTag(clean)
+                            tagInput = ""
+                            addingTag = false
+                            dismissKeyboard()
+                        }
+                    },
+                    enabled = EntryTags.normalize(tagInput).isNotEmpty(),
+                ) { Text("添加") }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        AkLine()
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("自定义分类（点 × 移除）", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            TextButton(onClick = { addingCat = !addingCat }) {
+                Text(if (addingCat) "收起" else "+ 新增分类", color = Ak.accent, fontSize = 12.sp)
+            }
+        }
+        if (customCategories.isEmpty()) {
+            Text("尚未添加自定义分类，可扩充一级分类或给已有分类加子类。", color = Ak.TextFaint, fontSize = 11.sp)
+        } else {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                customCategories.forEach { cat ->
+                    val inter = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier
+                            .background(Ak.PanelHigh)
+                            .clickable(interactionSource = inter, indication = null) {
+                                onRemoveCustomCategory(cat)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                    ) {
+                        Text("$cat ×", color = Ak.Text, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        if (addingCat) {
+            Spacer(Modifier.height(6.dp))
+            Text("归属到已有大类（可选，不选则新建一级大类）：", color = Ak.TextDim, fontSize = 11.sp)
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val newSel = selectedParentCat.isEmpty()
+                val newInter = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .background(akChipBackground(newSel))
+                        .clickable(interactionSource = newInter, indication = null) {
+                            selectedParentCat = ""
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text("新建大类", color = akChipText(newSel), fontSize = 11.sp)
+                }
+                AutoCategory.DEFAULT_CATEGORIES.filter { it != "其他" }.forEach { parent ->
+                    val sel = selectedParentCat == parent
+                    val inter = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier
+                            .background(akChipBackground(sel))
+                            .clickable(interactionSource = inter, indication = null) {
+                                selectedParentCat = parent
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(parent, color = akChipText(sel), fontSize = 11.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            if (selectedParentCat.isEmpty()) {
+                OutlinedTextField(
+                    value = topCatInput,
+                    onValueChange = { topCatInput = it },
+                    label = { Text("一级分类名（如 宠物、兴趣）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = subCatInput,
+                    onValueChange = { subCatInput = it },
+                    label = {
+                        Text(
+                            if (selectedParentCat.isEmpty()) {
+                                "二级子分类名（可选，如 宠物粮）"
+                            } else {
+                                "「$selectedParentCat」下的新子类名"
+                            },
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                val targetTop = selectedParentCat.ifEmpty { topCatInput.trim() }
+                val canAdd = targetTop.isNotEmpty() && (selectedParentCat.isEmpty() || subCatInput.isNotBlank())
+                Button(
+                    onClick = {
+                        onAddCustomCategory(targetTop, subCatInput.trim())
+                        topCatInput = ""
+                        subCatInput = ""
+                        addingCat = false
+                        dismissKeyboard()
+                    },
+                    enabled = canAdd,
+                ) { Text("添加") }
+            }
+        }
+    }
+}
+
+/**
+ * 纯本地数据导出（UTF-8 BOM CSV）与 AES-256-GCM 口令加密全量备份/恢复面板。
+ * 密码输入区默认折叠，点按钮后按需展开，保持页面清爽并兼容自动化渲染测试。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DataBackupPanel(
+    busy: Boolean,
+    onExportCsv: (android.net.Uri) -> Unit,
+    onExportEncryptedBackup: (android.net.Uri, String) -> Unit,
+    onRestoreEncryptedBackup: (android.net.Uri, String, BackupManager.RestoreMode) -> Unit,
+) {
+    var mode by remember { mutableStateOf("") } // "" | "backup" | "restore"
+    var backupPwd by remember { mutableStateOf("") }
+    var backupPwdConfirm by remember { mutableStateOf("") }
+    var pendingBackupPwd by remember { mutableStateOf("") }
+    var restorePwd by remember { mutableStateOf("") }
+    var restoreMode by remember { mutableStateOf(BackupManager.RestoreMode.MERGE) }
+    var pendingRestorePwd by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val dismissKeyboard = rememberDismissKeyboard()
+
+    val csvCreator = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri -> if (uri != null) onExportCsv(uri) }
+
+    val backupCreator = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val pwd = pendingBackupPwd
+        pendingBackupPwd = ""
+        if (uri != null && pwd.isNotEmpty()) {
+            onExportEncryptedBackup(uri, pwd)
+            backupPwd = ""
+            backupPwdConfirm = ""
+            mode = ""
+        }
+    }
+
+    val backupOpener = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val pwd = pendingRestorePwd
+        pendingRestorePwd = ""
+        if (uri != null && pwd.isNotEmpty()) {
+            onRestoreEncryptedBackup(uri, pwd, restoreMode)
+            restorePwd = ""
+            mode = ""
+        }
+    }
+
+    fun stamp(): String = SimpleDateFormat("yyyyMMdd_HHmm", Locale.CHINA).format(Date())
+
+    AkPanel(tag = "DATA & BACKUP") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 14.dp)
+                    .background(Ak.accent),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("数据导出与离线备份", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "纯离线保存与换机迁移：支持标准 CSV 表格，以及 AES-256 口令加密全量备份（含账目、账户、标签、自定义分类与院校，不含登录密码与校园卡凭据）。",
+            color = Ak.TextDim,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    localError = null
+                    csvCreator.launch("我的账本_账单_${stamp()}.csv")
+                },
+                enabled = !busy,
+            ) { Text("导出 CSV 账单") }
+
+            OutlinedButton(
+                onClick = {
+                    localError = null
+                    mode = if (mode == "backup") "" else "backup"
+                },
+                enabled = !busy,
+            ) { Text(if (mode == "backup") "收起加密备份" else "加密全量备份") }
+
+            OutlinedButton(
+                onClick = {
+                    localError = null
+                    mode = if (mode == "restore") "" else "restore"
+                },
+                enabled = !busy,
+            ) { Text(if (mode == "restore") "收起恢复" else "从加密备份恢复") }
+        }
+
+        if (busy) {
+            Spacer(Modifier.height(8.dp))
+            Text("正在处理数据，请稍候...", color = Ak.accent, fontSize = 12.sp)
+        }
+
+        localError?.let { err ->
+            Spacer(Modifier.height(6.dp))
+            Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        }
+
+        if (mode == "backup") {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "请为这份备份文件设置一个加密密码（至少 ${BackupManager.MIN_PASSWORD_LENGTH} 位），换机恢复时需要输入同一密码：",
+                color = Ak.TextDim,
+                fontSize = 11.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = backupPwd,
+                onValueChange = { backupPwd = it; localError = null },
+                label = { Text("备份密码") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = backupPwdConfirm,
+                onValueChange = { backupPwdConfirm = it; localError = null },
+                label = { Text("再次确认备份密码") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    val invalid = BackupManager.validateBackupPassword(backupPwd)
+                    when {
+                        invalid != null -> localError = invalid
+                        backupPwd != backupPwdConfirm -> localError = "两次输入的备份密码不一致"
+                        else -> {
+                            localError = null
+                            pendingBackupPwd = backupPwd
+                            dismissKeyboard()
+                            backupCreator.launch("我的账本_加密备份_${stamp()}.ecardbak")
+                        }
+                    }
+                },
+                enabled = !busy,
+            ) { Text("选择保存位置并备份") }
+        }
+
+        if (mode == "restore") {
+            Spacer(Modifier.height(10.dp))
+            Text("选择恢复方式：", color = Ak.Text, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    BackupManager.RestoreMode.MERGE to "合并恢复（保留现有数据）",
+                    BackupManager.RestoreMode.REPLACE to "覆盖恢复（清空后还原）",
+                ).forEach { (option, label) ->
+                    val sel = restoreMode == option
+                    val inter = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier
+                            .background(akChipBackground(sel))
+                            .clickable(interactionSource = inter, indication = null) {
+                                restoreMode = option
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            label,
+                            color = akChipText(sel),
+                            fontSize = 11.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+            if (restoreMode == BackupManager.RestoreMode.REPLACE) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "注意：覆盖恢复会清空本机当前所有账目与账户，再用备份文件完整替换（不会改你的本机登录密码）。",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 11.sp,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = restorePwd,
+                onValueChange = { restorePwd = it; localError = null },
+                label = { Text("输入备份密码") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    if (restorePwd.isBlank()) {
+                        localError = "请先输入备份密码"
+                    } else {
+                        localError = null
+                        pendingRestorePwd = restorePwd
+                        dismissKeyboard()
+                        backupOpener.launch(arrayOf("*/*"))
+                    }
+                },
+                enabled = !busy,
+            ) { Text("选择备份文件并恢复") }
+        }
+    }
 }

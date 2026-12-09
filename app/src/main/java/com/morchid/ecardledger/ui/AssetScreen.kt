@@ -7,9 +7,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -42,7 +44,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -56,8 +60,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -88,27 +94,31 @@ data class AssetActions(
     val onRemoveHeroImage: (String) -> Unit = {},
     val onSetBudget: (String) -> Unit = {},
     val onOpenBindings: () -> Unit = {},
+    val onQuickAdd: () -> Unit = {},
+    val onOpenEntry: (LedgerEntry) -> Unit = {},
+    val onOpenLedger: (accountId: String?) -> Unit = {},
+    val onToggleBalanceHidden: () -> Unit = {},
 )
 
 private val HERO_HEIGHT = 208.dp
 private val TOTAL_BLOCK_HEIGHT = 104.dp
 private val AK_EASE = CubicBezierEasing(0.16f, 0.9f, 0.14f, 1f)
 
+/** 仅在冷启动首次进入资产页播放入场分镜，切页回来不重复等待；播放中轻触屏幕可立即跳过 */
+private var assetIntroPlayed = false
+
 @Composable
 fun AssetScreen(
     state: UiState,
     actions: AssetActions = AssetActions(),
 ) {
-    // 分镜（真机反馈后重排过两次）：
-    //   0~8%    完全空白（什么都还没有）
-    //   8~30%   顶部风景图**淡入**
-    //   20~40%  总资产在屏幕正中，**从中心向两边展开**
-    //   40~72%  总资产往上走到顶部
-    //   68~100% 今日流水**从中心向两边展开**带出来，后面的区块依次跟上
-    // 时长从 1.7s → 2.6s → 3.4s：要让人看清，不是一闪而过
-    val intro = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val intro = remember { Animatable(if (assetIntroPlayed) 1f else 0f) }
     LaunchedEffect(Unit) {
-        intro.animateTo(1f, tween(durationMillis = 3400, easing = AK_EASE))
+        if (!assetIntroPlayed) {
+            assetIntroPlayed = true
+            intro.animateTo(1f, tween(durationMillis = 1500, easing = AK_EASE))
+        }
     }
     val p = intro.value
     // 真机反馈：总资产那段（展开 + 上移）要慢一点看清，其余的快一点跟上
@@ -154,7 +164,11 @@ fun AssetScreen(
             Column(Modifier.padding(horizontal = 12.dp)) {
                 // ------------------------------------------ 今日收支（擦除入场）
                 WipeReveal(progress = todayProgress) {
-                    TodayBlock(state)
+                    TodayBlock(
+                        state = state,
+                        onOpenEntry = actions.onOpenEntry,
+                        onOpenLedger = { actions.onOpenLedger(null) },
+                    )
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -173,32 +187,52 @@ fun AssetScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // ------------------------------------------ 账户明细（复用老组件，去掉重复的总资产）
+                // ------------------------------------------ 账户明细（复用共享面板，点账户直达该账户流水）
                 WipeReveal(progress = ((p - 0.90f) / 0.10f).coerceIn(0f, 1f)) {
                     AssetsCard(
                         state = state,
                         onBindCampus = actions.onOpenBindings,
                         showTotal = false,
+                        onAccountClick = { acc -> actions.onOpenLedger(acc.id) },
                     )
                 }
 
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(84.dp))
             }
         }
 
         // ---------------------------------------------- 总资产：**固定不动的置顶栏**
-        //
-        // 真机反馈过「下滑后总资产跟着一起下滑」。它在实现上本来就是悬浮层（不随列表滚动），
-        // 但没有底色 —— 内容从它下面滑过时糊在一起，看着就像它在动。
-        // 所以动画到位后给它铺一层半透明底 + 一条细分隔线，明确变成一根置顶栏。
         TotalOverlay(
             state = state,
             offsetY = overlayY,
             lineProgress = moveProgress,
             revealProgress = totalReveal,
             barAlpha = ((moveProgress - 0.45f) / 0.55f).coerceIn(0f, 1f),
+            onToggleBalanceHidden = actions.onToggleBalanceHidden,
             modifier = Modifier.align(Alignment.TopCenter),
         )
+
+        // 右下角单手快捷记账悬浮按钮（入场到位后可见）
+        if (p >= 0.95f) {
+            AkQuickAddFab(
+                onClick = actions.onQuickAdd,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            )
+        }
+
+        // 入场动画进行中时，轻点任意位置立即跳过等待
+        if (p < 0.99f) {
+            val skipInteraction = remember { MutableInteractionSource() }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(interactionSource = skipInteraction, indication = null) {
+                        scope.launch { intro.snapTo(1f) }
+                    },
+            )
+        }
     }
 }
 
@@ -231,11 +265,13 @@ private fun TotalOverlay(
     revealProgress: Float,
     /** 半透明底的浓度：动画到位后才是 1，避免一开始在画面正中就糊一块底 */
     barAlpha: Float,
+    onToggleBalanceHidden: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val total = state.accounts.filter { it.enabled }
         .sumOf { state.accountBalances[it.id] ?: it.balanceCents }
     val reveal = revealProgress.coerceIn(0f, 1f)
+    val toggleInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier
@@ -273,10 +309,27 @@ private fun TotalOverlay(
                 fontSize = 9.sp,
                 letterSpacing = 1.6.sp,
             )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .border(1.dp, Ak.LineStrong, RoundedCornerShape(2.dp))
+                    .clickable(
+                        interactionSource = toggleInteraction,
+                        indication = null,
+                        onClick = onToggleBalanceHidden,
+                    )
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    if (state.balanceHidden) "显示" else "隐藏",
+                    color = Ak.TextDim,
+                    fontSize = 10.sp,
+                )
+            }
         }
         Spacer(Modifier.height(6.dp))
         AkAmount(
-            text = yuan(total),
+            text = if (state.balanceHidden) "****" else yuan(total),
             fontSize = 40,
             color = Ak.Text,
         )
@@ -319,12 +372,17 @@ private fun TotalOverlay(
     }
 }
 
-/** 今日收支：收入在左（绿）、支出在右（红） */
+/** 今日收支：收入在左（绿）、支出在右（红），单条可点开直接编辑 */
 @Composable
-private fun TodayBlock(state: UiState) {
+private fun TodayBlock(
+    state: UiState,
+    onOpenEntry: (LedgerEntry) -> Unit = {},
+    onOpenLedger: () -> Unit = {},
+) {
     val today = state.today
+    val allLedgerInteraction = remember { MutableInteractionSource() }
     AkPanel(tag = "TODAY") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
                     .size(width = 3.dp, height = 14.dp)
@@ -334,6 +392,19 @@ private fun TodayBlock(state: UiState) {
             Text("今日流水", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
             Text("DAILY LOG", color = Ak.TextFaint, fontSize = 10.sp, letterSpacing = 2.sp)
+            Spacer(Modifier.weight(1f))
+            Text(
+                "全部流水 ›",
+                color = Ak.accent,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = allLedgerInteraction,
+                        indication = null,
+                        onClick = onOpenLedger,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth()) {
@@ -383,6 +454,7 @@ private fun TodayBlock(state: UiState) {
                 color = if (todayNet >= 0) Ak.Income else Ak.Expense,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
+                style = TextStyle(fontFeatureSettings = AkTnumFeature),
             )
         }
         // 今日流水**明细**：上面是合计，下面列出今天每一笔（真机反馈要的）
@@ -391,11 +463,13 @@ private fun TodayBlock(state: UiState) {
         if (state.todayEntries.isEmpty()) {
             AkEmpty("今天还没有记录")
         } else {
-            state.todayEntries.take(6).forEach { e ->
+            val preview = state.todayEntries.take(6)
+            preview.forEachIndexed { idx, e ->
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 5.dp),
+                        .clickable { onOpenEntry(e) }
+                        .padding(vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -404,26 +478,37 @@ private fun TodayBlock(state: UiState) {
                             color = Ak.Text,
                             fontSize = 13.sp,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             e.category.ifBlank { "其他" },
                             color = Ak.TextFaint,
                             fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         (if (e.isIncome) "+" else "-") + yuan(e.amountCents),
                         color = if (e.isIncome) Ak.Income else Ak.Expense,
                         fontSize = 13.sp,
+                        style = TextStyle(fontFeatureSettings = AkTnumFeature),
                     )
+                    Spacer(Modifier.width(4.dp))
+                    Text("›", color = Ak.TextFaint, fontSize = 13.sp)
                 }
+                if (idx < preview.lastIndex) AkLine()
             }
             if (state.todayEntries.size > 6) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    "还有 " + (state.todayEntries.size - 6) + " 笔 · 到「流水」看全部",
-                    color = Ak.TextFaint,
-                    fontSize = 10.sp,
+                    "还有 " + (state.todayEntries.size - 6) + " 笔 · 查看全部 ›",
+                    color = Ak.accent,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clickable(onClick = onOpenLedger)
+                        .padding(vertical = 4.dp),
                 )
             }
         }
@@ -480,11 +565,20 @@ private fun CategoryShareBlock(entries: List<LedgerEntry>) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(category, color = Ak.Text, fontSize = 13.sp)
+                        Text(
+                            category,
+                            color = Ak.Text,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             yuan(cents) + " · " + (fraction * 100).toInt() + "%",
                             color = Ak.TextDim,
                             fontSize = 12.sp,
+                            style = TextStyle(fontFeatureSettings = AkTnumFeature),
                         )
                     }
                     Spacer(Modifier.height(4.dp))
@@ -505,9 +599,70 @@ private fun CategoryShareBlock(entries: List<LedgerEntry>) {
 @Composable
 private fun BudgetBlock(state: UiState) {
     val today = state.today
-    // 没设额度（在「我的」里选了「自由支出」）→ 资产页**不显示**省钱计划。
-    // 设置入口现在只在「我的」里（真机反馈要求）。
-    if (today.hasBudget) BudgetStatusCard(today)
+    val month = state.monthBudget
+    when {
+        month.hasBudget -> MonthBudgetStatusCard(month)
+        today.hasBudget -> BudgetStatusCard(today)
+    }
+}
+
+/** 月度总预算状态卡：显示本月已花、剩余额度与剩余天数日均可用额度 */
+@Composable
+private fun MonthBudgetStatusCard(month: LedgerRepository.MonthBudgetSummary) {
+    val target = if (month.budgetCents > 0) {
+        month.remainingCents.toFloat() / month.budgetCents
+    } else {
+        0f
+    }
+    val fraction by animateFloatAsState(
+        targetValue = target.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 900, easing = AK_EASE),
+        label = "month-budget-remaining",
+    )
+
+    AkPanel(tag = "MONTH PLAN", accent = if (month.isOverBudget) Ak.Expense else Ak.Income) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 14.dp)
+                    .background(Ak.accent),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("月度总预算", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            Text("MONTHLY BUDGET", color = Ak.TextFaint, fontSize = 10.sp, letterSpacing = 2.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("本月已花 ¥" + yuan(month.spentCents), color = Ak.Text, fontSize = 13.sp)
+            Text(
+                if (month.isOverBudget) {
+                    "已超支 ¥" + yuan(month.overBudgetCents)
+                } else {
+                    "还剩 ¥" + yuan(month.remainingCents)
+                },
+                color = if (month.isOverBudget) Ak.Expense else Ak.Income,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        AkProgress(fraction = fraction, color = if (month.isOverBudget) Ak.Expense else Ak.Income)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (month.isOverBudget) {
+                "月度预算 ¥" + yuan(month.budgetCents) + " · 本月剩 ${month.remainingDaysInMonth} 天 · 尽量控制支出"
+            } else {
+                "月度预算 ¥" + yuan(month.budgetCents) +
+                    " · 剩 ${month.remainingDaysInMonth} 天日均可用 ¥" + yuan(month.dailyAllowanceCents)
+            },
+            color = Ak.TextFaint,
+            fontSize = 10.sp,
+        )
+    }
 }
 
 /** 已设额度时的状态卡：绿条代表**剩余**，花掉多少就短多少（带动画） */
@@ -568,27 +723,40 @@ private fun BudgetStatusCard(today: LedgerRepository.TodayTotals) {
 }
 
 /**
- * 花费方式：**自由支出** 或 **省钱计划**（含额度编辑）。
- *
- * - 自由支出：不设上限，资产页**不显示**省钱计划
- * - 省钱计划：填一个每日额度并保存后，资产页才出现那张状态卡（真机反馈要求）
+ * 花费方式：**自由支出** / **每日省钱计划** / **月度总预算**（含额度编辑）。
+ * 切换模式时各自保留已保存的额度，切回来立刻恢复。
  */
 @Composable
 internal fun BudgetEditor(
     state: UiState,
     onSetBudget: (String) -> Unit,
     onSetBudgetMode: (Boolean) -> Unit,
-    hint: String = "选「省钱计划」并填一个每日额度，资产页才会显示进度。",
+    onSetMonthlyBudget: (String) -> Unit = {},
+    onSetBudgetPeriod: (LedgerRepository.BudgetPeriod) -> Unit = {},
+    hint: String = "可选每日限额或月度总预算，保存后资产页会实时显示剩余进度。",
 ) {
     val today = state.today
+    val month = state.monthBudget
     val dismissKeyboard = rememberDismissKeyboard()
-    var input by remember(today.budgetCents) {
+    val activeAnyBudget = today.hasBudget || month.hasBudget
+    var selectedMode by remember(activeAnyBudget, state.budgetPeriod) {
+        mutableStateOf(
+            when {
+                !activeAnyBudget -> 0 // 自由支出
+                state.budgetPeriod == LedgerRepository.BudgetPeriod.MONTHLY -> 2 // 月度总预算
+                else -> 1 // 每日计划
+            },
+        )
+    }
+    var dailyInput by remember(state.budgetSavedCents) {
         mutableStateOf(if (state.budgetSavedCents > 0L) yuan(state.budgetSavedCents) else "")
     }
-    // 选中"省钱计划"这一档（还没填额度时也要露出输入框）
-    var planSelected by remember(today.hasBudget) { mutableStateOf(today.hasBudget) }
+    var monthlyInput by remember(state.monthlyBudgetSavedCents) {
+        mutableStateOf(if (state.monthlyBudgetSavedCents > 0L) yuan(state.monthlyBudgetSavedCents) else "")
+    }
+    val overAny = today.isOverBudget || month.isOverBudget
 
-    AkPanel(tag = "PLAN", accent = if (today.isOverBudget) Ak.Expense else Ak.accent) {
+    AkPanel(tag = "PLAN", accent = if (overAny) Ak.Expense else Ak.accent) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
@@ -602,22 +770,26 @@ internal fun BudgetEditor(
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ModeChip(label = "自由支出", selected = !planSelected) {
-                // 只关掉省钱计划，**不清空额度**（切回来还在）
-                planSelected = false
+            ModeChip(label = "自由支出", selected = selectedMode == 0) {
+                selectedMode = 0
                 onSetBudgetMode(false)
                 dismissKeyboard()
             }
-            ModeChip(label = "省钱计划", selected = planSelected) {
-                planSelected = true
-                // 之前存过额度就立刻启用，资产页马上显示；没存过就等用户填完保存
+            ModeChip(label = "每日计划", selected = selectedMode == 1) {
+                selectedMode = 1
+                onSetBudgetPeriod(LedgerRepository.BudgetPeriod.DAILY)
                 if (state.budgetSavedCents > 0L) onSetBudgetMode(true)
+            }
+            ModeChip(label = "月度预算", selected = selectedMode == 2) {
+                selectedMode = 2
+                onSetBudgetPeriod(LedgerRepository.BudgetPeriod.MONTHLY)
+                if (state.monthlyBudgetSavedCents > 0L) onSetBudgetMode(true)
             }
         }
         Spacer(Modifier.height(8.dp))
         Text(hint, color = Ak.TextDim, fontSize = 12.sp, lineHeight = 18.sp)
 
-        if (planSelected) {
+        if (selectedMode == 1) {
             Spacer(Modifier.height(10.dp))
             if (today.hasBudget) {
                 Row(
@@ -625,7 +797,7 @@ internal fun BudgetEditor(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("今日已花 ¥" + yuan(today.spentCents), color = Ak.Text, fontSize = 13.sp)
-                    Text("当前额度 ¥" + yuan(state.budgetSavedCents), color = Ak.TextDim, fontSize = 13.sp)
+                    Text("每日额度 ¥" + yuan(state.budgetSavedCents), color = Ak.TextDim, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -635,8 +807,8 @@ internal fun BudgetEditor(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
+                    value = dailyInput,
+                    onValueChange = { dailyInput = it },
                     label = { Text("每日额度（元）") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -644,22 +816,54 @@ internal fun BudgetEditor(
                 )
                 Button(
                     onClick = {
-                        onSetBudget(input)
+                        onSetBudget(dailyInput)
                         dismissKeyboard()
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Ak.accent,
-                        contentColor = Color(0xFF1A1500),
+                        contentColor = Ak.onAccent,
                     ),
                 ) { Text("保存") }
             }
-            if (!today.hasBudget) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "填一个额度并保存，资产页才会显示省钱计划。",
-                    color = Ak.TextFaint,
-                    fontSize = 10.sp,
+        } else if (selectedMode == 2) {
+            Spacer(Modifier.height(10.dp))
+            if (month.hasBudget) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("本月已花 ¥" + yuan(month.spentCents), color = Ak.Text, fontSize = 13.sp)
+                    Text(
+                        "剩 ${month.remainingDaysInMonth} 天 · 日均 ¥" + yuan(month.dailyAllowanceCents),
+                        color = Ak.TextDim,
+                        fontSize = 12.sp,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = monthlyInput,
+                    onValueChange = { monthlyInput = it },
+                    label = { Text("月度总预算（元）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
                 )
+                Button(
+                    onClick = {
+                        onSetMonthlyBudget(monthlyInput)
+                        dismissKeyboard()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Ak.accent,
+                        contentColor = Ak.onAccent,
+                    ),
+                ) { Text("保存") }
             }
         }
     }
@@ -712,7 +916,7 @@ internal fun HeroBanner(
     Box(
         Modifier
             .fillMaxWidth()
-            .height(HERO_HEIGHT),
+            .height(height),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -798,25 +1002,14 @@ private fun HeroImage(ref: String) {
             modifier = Modifier.fillMaxSize(),
         )
     } else {
-        // 图还没解码好 / 图没了：给一块占位底色，不留白。
-        // 顺便把引用名写出来 —— 排查「图怎么没出来」时一眼就知道是哪一张的问题
+        // 图还没解码好 / 图没了：给一块干净的斜线占位底色，不闪现内部文件名
         Box(
             Modifier
                 .fillMaxSize()
                 .background(Ak.PanelHigh),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                AkSlashes(count = 5, color = Ak.LineStrong)
-                if (ref.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        ref.removePrefix("asset:").removePrefix("file:").takeLast(28),
-                        color = Ak.TextFaint,
-                        fontSize = 9.sp,
-                    )
-                }
-            }
+            AkSlashes(count = 5, color = Ak.LineStrong)
         }
     }
 }

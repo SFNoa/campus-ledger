@@ -162,16 +162,22 @@ class LedgerGroupingTest {
         }.timeInMillis
 
     @Test
-    fun `日期条：共 31 天，正中是今天，左右各 15 天`() {
+    fun `日期条：默认近 30 天截至今天且不含未来日期，并自动延伸覆盖更早的历史流水`() {
         val now = noonOf(2026, 10, 1)
         val items = buildPeriodStrip(LedgerPeriod.DAY, now)
 
-        assertEquals(31, items.size)
-        assertEquals("今天", items[15].second)
-        assertEquals(dayKeyOf(now), items[15].first)
-        assertEquals("2026-09-28", items[12].first) // 左边三天
-        assertEquals("10.2", items[16].second)      // 右边一天
-        assertEquals("2026-10-16", items[30].first) // 右边十五天
+        assertEquals(30, items.size)
+        assertEquals("今天", items.last().second)
+        assertEquals(dayKeyOf(now), items.last().first)
+        assertEquals("2026-09-02", items.first().first)
+        assertTrue("绝不应生成今天之后的未来日期", items.none { it.first > dayKeyOf(now) })
+
+        // 有 2 个月前的历史流水时，突破 30 天限制并保留跨年/跨月历史日期
+        val oldEntry = entry("old", 2025, 12, 20)
+        val withOld = buildPeriodStrip(LedgerPeriod.DAY, now, entries = listOf(oldEntry))
+        assertEquals(31, withOld.size)
+        assertEquals("2025-12-20", withOld.first().first)
+        assertEquals("25.12.20", withOld.first().second)
     }
 
     @Test
@@ -184,39 +190,46 @@ class LedgerGroupingTest {
             .filterIsInstance<LedgerRow.Header>().single().title
         assertTrue(
             "日：表头 $dayHeader 必须能在日期条里找到",
-            buildPeriodStrip(LedgerPeriod.DAY, now).any { it.first == dayHeader },
+            buildPeriodStrip(LedgerPeriod.DAY, now, listOf(e)).any { it.first == dayHeader },
         )
 
         val monthHeader = groupEntries(listOf(e), LedgerPeriod.MONTH)
             .filterIsInstance<LedgerRow.Header>().single().title
         assertTrue(
             "月：表头 $monthHeader 必须能在日期条里找到",
-            buildPeriodStrip(LedgerPeriod.MONTH, now).any { it.first == monthHeader },
+            buildPeriodStrip(LedgerPeriod.MONTH, now, listOf(e)).any { it.first == monthHeader },
         )
 
         val yearHeader = groupEntries(listOf(e), LedgerPeriod.YEAR)
             .filterIsInstance<LedgerRow.Header>().single().title
         assertTrue(
             "年：表头 $yearHeader 必须能在日期条里找到",
-            buildPeriodStrip(LedgerPeriod.YEAR, now).any { it.first == yearHeader },
+            buildPeriodStrip(LedgerPeriod.YEAR, now, listOf(e)).any { it.first == yearHeader },
         )
     }
 
     @Test
-    fun `月和年的条目数与居中项`() {
+    fun `月和年的条目不含未来占位，并按历史流水跨度自动延伸`() {
         val now = noonOf(2026, 10, 1)
 
         val months = buildPeriodStrip(LedgerPeriod.MONTH, now)
-        assertEquals(13, months.size)
-        assertEquals("本月", months[6].second)
-        assertEquals("2026-10", months[6].first)
-        assertEquals("2026-07", months[3].first)
+        assertEquals(12, months.size)
+        assertEquals("本月", months.last().second)
+        assertEquals("2026-10", months.last().first)
+        assertEquals("2025-11", months.first().first)
+        assertTrue("月条不含未来月份", months.none { it.first > "2026-10" })
 
-        val years = buildPeriodStrip(LedgerPeriod.YEAR, now)
-        assertEquals(7, years.size)
-        assertEquals("今年", years[3].second)
-        assertEquals("2026", years[3].first)
-        assertEquals("2023", years[0].first)
+        val longHistory = listOf(entry("old-m", 2025, 3, 10))
+        val extendedMonths = buildPeriodStrip(LedgerPeriod.MONTH, now, longHistory)
+        assertEquals("2025-03", extendedMonths.first().first)
+        assertEquals("25.3月", extendedMonths.first().second)
+        assertEquals("2026-10", extendedMonths.last().first)
+
+        val years = buildPeriodStrip(LedgerPeriod.YEAR, now, listOf(entry("old-y", 2022, 5, 1)))
+        assertEquals(5, years.size)
+        assertEquals("2022", years.first().first)
+        assertEquals("今年", years.last().second)
+        assertEquals("2026", years.last().first)
     }
 
     @Test
@@ -225,9 +238,24 @@ class LedgerGroupingTest {
     }
 
     @Test
-    fun `跨月边界也对：十月初往前十五天落到九月`() {
+    fun `跨月边界也对：十月初往前 29 天落到九月`() {
         val items = buildPeriodStrip(LedgerPeriod.DAY, noonOf(2026, 10, 1))
-        assertEquals("2026-09-16", items[0].first)
-        assertEquals("9.30", items[14].second)
+        assertEquals("2026-09-02", items.first().first)
+        assertEquals("9.30", items[items.lastIndex - 1].second)
+    }
+
+    @Test
+    fun `流水搜索与分类和方向筛选准确命中商户、备注与原文`() {
+        val e1 = entry("f1", 2026, 10, 1).copy(merchant = "瑞幸咖啡", category = "餐饮/饮品", note = "付款方式：招行卡(9209)")
+        val e2 = entry("f2", 2026, 10, 1, isIncome = true).copy(merchant = "奖学金", category = "其他", rawText = "支付宝收款到账")
+        val e3 = entry("f3", 2026, 10, 1, isTransfer = true).copy(merchant = "转出至 校园卡", category = "充值")
+        val all = listOf(e1, e2, e3)
+
+        assertEquals(listOf("f1"), filterLedgerEntries(all, query = "9209").map { it.orderId })
+        assertEquals(listOf("f2"), filterLedgerEntries(all, query = "支付宝").map { it.orderId })
+        assertEquals(listOf("f1"), filterLedgerEntries(all, categoryFilter = "餐饮").map { it.orderId })
+        assertEquals(listOf("f1"), filterLedgerEntries(all, directionFilter = LedgerDirectionFilter.EXPENSE).map { it.orderId })
+        assertEquals(listOf("f2"), filterLedgerEntries(all, directionFilter = LedgerDirectionFilter.INCOME).map { it.orderId })
+        assertEquals(listOf("f3"), filterLedgerEntries(all, directionFilter = LedgerDirectionFilter.TRANSFER).map { it.orderId })
     }
 }

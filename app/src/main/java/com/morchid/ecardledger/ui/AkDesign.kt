@@ -4,6 +4,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -14,11 +16,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,7 +41,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -59,63 +69,63 @@ import androidx.compose.ui.unit.sp
  */
 object Ak {
     /**
-     * 当前主题色。由 [EcardLedgerTheme] 写入（普通 var + `key(...)` 重建子树，
-     * 不用快照状态 —— 自绘代码读它更省心）。
+     * 当前主题色与底色：由 Compose mutableStateOf 驱动。
+     * 这样切主题时会就地触发重组与自绘刷新，不需要用 key(...) 销毁整棵导航树与页面状态。
      */
-    var accent: Color = AkAccent.AQUA.color
+    var accent: Color by mutableStateOf(AkAccent.AQUA.color)
         internal set
-    var onAccent: Color = AkAccent.AQUA.onAccent
+    var onAccent: Color by mutableStateOf(AkAccent.AQUA.onAccent)
         internal set
 
     /** 当前底色 */
-    var base: AkBase = AkBase.FROST
+    var base: AkBase by mutableStateOf(AkBase.FROST)
         internal set
 
     // ---------------------------------------------------------------- 底色相关（随底色切换）
-    var Bg: Color = Color(0xFFF5F9FA)
+    var Bg: Color by mutableStateOf(Color(0xFFF5F9FA))
         internal set
-    var BgDeep: Color = Color(0xFFEAF1F3)
+    var BgDeep: Color by mutableStateOf(Color(0xFFEAF1F3))
         internal set
 
     /** 面板：浅色底下是「半透明白」，压住风景图就是毛玻璃 */
-    var Panel: Color = Color(0xB3FFFFFF)
+    var Panel: Color by mutableStateOf(Color(0xB3FFFFFF))
         internal set
-    var PanelHigh: Color = Color(0xCCFFFFFF)
+    var PanelHigh: Color by mutableStateOf(Color(0xCCFFFFFF))
         internal set
 
     /** 需要不透明时用（对话框、输入框底） */
-    var PanelSolid: Color = Color(0xFFFFFFFF)
+    var PanelSolid: Color by mutableStateOf(Color(0xFFFFFFFF))
         internal set
 
     /** 置顶栏 / 底栏的半透明底 */
-    var Scrim: Color = Color(0xD9FFFFFF)
+    var Scrim: Color by mutableStateOf(Color(0xD9FFFFFF))
         internal set
-    var ScrimLight: Color = Color(0x99FFFFFF)
+    var ScrimLight: Color by mutableStateOf(Color(0x99FFFFFF))
         internal set
 
     /** 细线 */
-    var Line: Color = Color(0x1F0B1F26)
+    var Line: Color by mutableStateOf(Color(0x1F0B1F26))
         internal set
-    var LineStrong: Color = Color(0x330B1F26)
+    var LineStrong: Color by mutableStateOf(Color(0x330B1F26))
         internal set
 
-    var Text: Color = Color(0xFF0E1C22)
+    var Text: Color by mutableStateOf(Color(0xFF0E1C22))
         internal set
-    var TextDim: Color = Color(0xFF5A6C74)
+    var TextDim: Color by mutableStateOf(Color(0xFF5A6C74))
         internal set
-    var TextFaint: Color = Color(0x8C5A6C74)
+    var TextFaint: Color by mutableStateOf(Color(0x8C5A6C74))
         internal set
 
     /** 语义色：浅色底上要压深一档才看得清 */
-    var Income: Color = Color(0xFF12A66A)
+    var Income: Color by mutableStateOf(Color(0xFF12A66A))
         internal set
-    var Expense: Color = Color(0xFFE0484D)
+    var Expense: Color by mutableStateOf(Color(0xFFE0484D))
         internal set
-    var Warning: Color = Color(0xFFD9822B)
+    var Warning: Color by mutableStateOf(Color(0xFFD9822B))
         internal set
 
     /** 背景网格线 */
-    var gridLine: Color = Color(0x0A0B1F26)
+    var gridLine: Color by mutableStateOf(Color(0x0A0B1F26))
         internal set
 
     internal fun apply(b: AkBase, a: AkAccent) {
@@ -346,8 +356,11 @@ fun AkSlashes(
     )
 }
 
+/** 等宽数字排版（Tabular Numerals）：让列表与报表中的金额小数点严格竖直对齐 */
+internal const val AkTnumFeature: String = "tnum"
+
 /**
- * 金额数字：大字号 + 小一号的货币符号。
+ * 金额数字：大字号 + 小一号的货币符号 + 等宽数字对齐。
  * 方舟的数字排版很有辨识度 —— 金额本身是主角，符号和单位都退到后面。
  */
 @Composable
@@ -373,6 +386,7 @@ fun AkAmount(
             color = color,
             fontSize = fontSize.sp,
             fontWeight = FontWeight.Bold,
+            style = TextStyle(fontFeatureSettings = AkTnumFeature),
         )
         if (suffix != null) {
             Spacer(Modifier.width(6.dp))
@@ -381,6 +395,116 @@ fun AkAmount(
                 color = Ak.TextFaint,
                 fontSize = (fontSize * 0.35f).sp,
                 modifier = Modifier.padding(bottom = (fontSize * 0.14f).dp),
+            )
+        }
+    }
+}
+
+/** 二级页统一顶栏：半透明底 + 状态栏留白 + 主题色竖条 + 中文主标题 + 大写拉丁副标 + 细底线 */
+@Composable
+fun AkTopBar(
+    title: String,
+    latin: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(Ak.Scrim)
+            .statusBarsPadding(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onBack) {
+                Text("返回", color = Ak.TextDim, fontSize = 14.sp)
+            }
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 16.dp)
+                    .background(Ak.accent),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    color = Ak.Text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    latin.uppercase(),
+                    color = Ak.TextFaint,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.6.sp,
+                )
+            }
+            if (trailing != null) {
+                trailing()
+            }
+        }
+        AkLine()
+    }
+}
+
+/**
+ * 底部非打断式轻提示条（替代频繁弹出的模态 AlertDialog）。
+ * 带切角、主题色竖条与关闭按钮，可点击立刻收起，也可由调用方定时自动消退。
+ */
+@Composable
+fun AkToastBanner(
+    message: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val closeInteraction = remember { MutableInteractionSource() }
+    val shape = AkCutCorner(cut = 8.dp)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Ak.PanelSolid)
+            .border(1.dp, Ak.LineStrong, shape),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 18.dp)
+                    .background(Ak.accent),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                message,
+                color = Ak.Text,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "×",
+                color = Ak.TextDim,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = closeInteraction,
+                        indication = null,
+                        onClick = onDismiss,
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
     }

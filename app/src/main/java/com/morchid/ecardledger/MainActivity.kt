@@ -1,14 +1,25 @@
 package com.morchid.ecardledger
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,12 +36,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,20 +54,33 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.morchid.ecardledger.data.LedgerEntry
+import com.morchid.ecardledger.data.LedgerRepository
+import com.morchid.ecardledger.ui.AddEntryDialog
 import com.morchid.ecardledger.ui.Ak
 import com.morchid.ecardledger.ui.AkAccent
 import com.morchid.ecardledger.ui.AkBackground
 import com.morchid.ecardledger.ui.AkBase
+import com.morchid.ecardledger.ui.AkToastBanner
 import com.morchid.ecardledger.ui.AssetActions
 import com.morchid.ecardledger.ui.AssetScreen
 import com.morchid.ecardledger.ui.CampusWebLoginDialog
 import com.morchid.ecardledger.ui.BindingActions
 import com.morchid.ecardledger.ui.BindingCenterScreen
+import com.morchid.ecardledger.ui.CategoryPickerDialog
 import com.morchid.ecardledger.ui.EcardLedgerTheme
 import com.morchid.ecardledger.ui.HomeActions
 import com.morchid.ecardledger.ui.ImportActions
@@ -66,9 +94,12 @@ import com.morchid.ecardledger.ui.PermissionActions
 import com.morchid.ecardledger.ui.PermissionsScreen
 import com.morchid.ecardledger.ui.ProfileActions
 import com.morchid.ecardledger.ui.ProfileScreen
+import com.morchid.ecardledger.ui.StatsScreen
+import com.morchid.ecardledger.ui.SystemSettingsNavigator
 import com.morchid.ecardledger.ui.UiState
+import com.morchid.ecardledger.ui.yuan
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.morchid.ecardledger.ui.ProfileScreen
 
 /**
  * 界面路由。
@@ -106,20 +137,55 @@ private sealed interface Screen {
  * ```
  */
 class MainActivity : ComponentActivity() {
+
+    /** 从外部邮件/文件管理器「打开方式 / 分享」传入的账单 URI；必须等本机账号解锁后再消费 */
+    private var incomingUri by mutableStateOf<android.net.Uri?>(null)
+
+    /** 桌面长按 App Shortcut「快速记一笔」触发标记；同样需等本机账号解锁后再弹出 */
+    private var pendingQuickAdd by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingFileUri(intent)?.let { incomingUri = it }
+        if (isQuickAddIntent(intent)) pendingQuickAdd = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 全面屏：内容画到屏幕边缘，insets 由各页自己留（顶部风景图因此能顶到状态栏下面）
         enableEdgeToEdge()
         // 从邮件附件 / 文件管理器点「用我的账本打开」进来的账单
-        val incomingUri = incomingFileUri(intent)
+        incomingUri = incomingFileUri(intent)
+        if (isQuickAddIntent(intent)) pendingQuickAdd = true
 
         setContent {
             // ViewModel 必须**在主题之前**取：主题色存在状态里，主题得按它来渲染
             val viewModel: LedgerViewModel = viewModel()
             val state by viewModel.state.collectAsStateWithLifecycle()
 
+            // 从微信/支付宝付完款切回本 App 时立刻刷新列表与余额，不必手动同步或重启
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh()
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            val themeBase = AkBase.byName(state.themeBase)
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = themeBase.isLight
+                    controller.isAppearanceLightNavigationBars = themeBase.isLight
+                }
+            }
+
             EcardLedgerTheme(
-                base = AkBase.byName(state.themeBase),
+                base = themeBase,
                 accent = AkAccent.byName(state.themeAccent),
             ) {
                 Surface(
@@ -132,12 +198,19 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background,
                 ) {
 
-                    // 极简返回栈：push / pop 而已
+                    // 极简返回栈：push / pop 而已，附带方向标记驱动 180ms 轻快侧滑过渡
                     val stack = remember { mutableStateListOf<Screen>(Screen.Tabs) }
+                    var navForward by remember { mutableStateOf(true) }
                     val current = stack.last()
-                    fun push(screen: Screen) = stack.add(screen)
+                    fun push(screen: Screen) {
+                        navForward = true
+                        stack.add(screen)
+                    }
                     fun pop() {
-                        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+                        if (stack.size > 1) {
+                            navForward = false
+                            stack.removeAt(stack.lastIndex)
+                        }
                     }
                     // 加密 zip 输密码后要接着读同一个 uri
                     var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -153,12 +226,14 @@ class MainActivity : ComponentActivity() {
                      */
                     BackHandler(enabled = stack.size > 1) { pop() }
 
-                    // 从外部点进来的账单：直接进导入页并开始读
-                    LaunchedEffect(incomingUri) {
-                        if (incomingUri != null) {
-                            pendingImportUri = incomingUri
-                            push(Screen.Import)
-                            viewModel.importBill(incomingUri)
+                    // 从外部点进来的账单：必须等本机密码锁解锁后才跳转并导入，防止锁屏被绕过
+                    val pendingExternal = incomingUri
+                    LaunchedEffect(pendingExternal, state.unlocked) {
+                        if (pendingExternal != null && state.unlocked) {
+                            pendingImportUri = pendingExternal
+                            incomingUri = null
+                            if (stack.last() != Screen.Import) push(Screen.Import)
+                            viewModel.importBill(pendingExternal)
                         }
                     }
 
@@ -188,16 +263,22 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             actions = PermissionActions(
                                 onOpenNotificationAccess = {
-                                    openSafely(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                    SystemSettingsNavigator.openNotificationAccess(this@MainActivity)
                                 },
                                 onOpenBatterySettings = {
-                                    openSafely(
-                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                                    )
+                                    SystemSettingsNavigator.openBatteryOptimization(this@MainActivity)
+                                },
+                                onOpenAccessibilitySettings = {
+                                    SystemSettingsNavigator.openAccessibilitySettings(this@MainActivity)
+                                },
+                                onOpenAppDetails = {
+                                    SystemSettingsNavigator.openAppDetails(this@MainActivity)
+                                },
+                                onOpenAutostartSettings = { rom ->
+                                    SystemSettingsNavigator.openAutostartSettings(this@MainActivity, rom)
                                 },
                                 onRefresh = viewModel::refresh,
-                                // 权限教学之后直接进绑定中心（真机反馈要的顺序：
-                                // 注册 → 权限 → 绑定中心）
+                                // 权限教学之后直接进绑定中心（注册 → 权限 → 绑定中心）
                                 onDone = {
                                     viewModel.completePermissionsOnboarding()
                                     push(Screen.Bindings)
@@ -207,7 +288,33 @@ class MainActivity : ComponentActivity() {
                         return@Surface
                     }
 
-                    when (current) {
+                    // 自动恢复 / 主动续签学校网页登录（资产页自动同步过期或绑定中心点「网页登录续签」共用）
+                    if (state.restoringLogin && state.webServiceUrl.isNotBlank() && current != Screen.CampusBind) {
+                        CampusWebLoginDialog(
+                            startUrl = state.webServiceUrl,
+                            serviceUrl = state.webServiceUrl,
+                            ecardHost = state.ecardHost,
+                            onToken = viewModel::acceptWebToken,
+                            onDismiss = { viewModel.dismissRestore() },
+                        )
+                    }
+
+                    AnimatedContent(
+                        targetState = current,
+                        label = "screen-nav",
+                        transitionSpec = {
+                            if (navForward) {
+                                (slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 5 } +
+                                    fadeIn(tween(150))) togetherWith
+                                    (slideOutHorizontally(tween(160)) { -it / 10 } + fadeOut(tween(120)))
+                            } else {
+                                (slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 6 } +
+                                    fadeIn(tween(150))) togetherWith
+                                    (slideOutHorizontally(tween(160)) { it / 5 } + fadeOut(tween(120)))
+                            }
+                        },
+                    ) { screen ->
+                    when (screen) {
                         // ------------------------------------------ 主界面：三个标签
                         // 真机反馈：**首次进入不要再弹校园卡绑定**。
                         // 现在的路径是「注册 → 权限教学 →（onDone 推入）绑定中心」，
@@ -217,6 +324,8 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 viewModel = viewModel,
                                 onPush = ::push,
+                                openQuickAddRequest = pendingQuickAdd,
+                                onConsumeQuickAddRequest = { pendingQuickAdd = false },
                             )
                         }
 
@@ -225,14 +334,28 @@ class MainActivity : ComponentActivity() {
                             actions = BindingActions(
                                 onBack = ::pop,
                                 onBindCampus = { push(Screen.CampusBind) },
-                            // 选了学校再进登录页：schoolId 一换，后面的同步和账户 id 全跟着换
-                            onAddSchool = { id ->
-                                viewModel.selectSchool(id)
-                                push(Screen.CampusBind)
-                            },
+                                // 选了学校再进登录页：schoolId 一换，后面的同步和账户 id 全跟着换
+                                onAddSchool = { id ->
+                                    viewModel.selectSchool(id)
+                                    push(Screen.CampusBind)
+                                },
                                 onUnbindCampus = viewModel::unbindCampus,
+                                onRenewCampusWebLogin = viewModel::renewCampusWebLogin,
+                                onSyncFullCampusHistory = viewModel::syncFullCampusHistory,
+                                onSaveCustomSchool = viewModel::saveCustomSchool,
+                                onDeleteCustomSchool = viewModel::deleteCustomSchool,
+                                onImportCustomSchoolJson = viewModel::importCustomSchoolJson,
+                                onProbeSchool = viewModel::probeSchool,
+                                onClearSchoolProbe = viewModel::clearSchoolProbeResult,
                                 onToggleChannel = viewModel::setChannelEnabled,
                                 onSetBalance = viewModel::setAccountBalance,
+                                onAddCustomAccount = { name, bal -> viewModel.addCustomAccount(name, bal) },
+                                onAddCustomAccountWithRule = viewModel::addCustomAccount,
+                                onSetAccountMatchRule = viewModel::setAccountMatchRule,
+                                onRerouteHistoryByPaymentMethod = viewModel::rerouteHistoryByPaymentMethod,
+                                onRenameCustomAccount = viewModel::renameCustomAccount,
+                                onToggleCustomAccount = viewModel::setCustomAccountEnabled,
+                                onDeleteCustomAccount = viewModel::deleteCustomAccount,
                                 onOpenNotificationSetup = { push(Screen.NotificationSetup) },
                                 onDismissNotice = viewModel::consumeMessage,
                             ),
@@ -254,10 +377,40 @@ class MainActivity : ComponentActivity() {
                             onBack = ::pop,
                             onRefresh = viewModel::refresh,
                             onOpenSystemSettings = {
-                                // 通知使用权是敏感权限，App 不能自己申请，
-                                // 只能把用户送到系统设置页自己去勾
-                                openSafely(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                SystemSettingsNavigator.openNotificationAccess(this@MainActivity)
                             },
+                            onOpenAccessibilitySettings = {
+                                SystemSettingsNavigator.openAccessibilitySettings(this@MainActivity)
+                            },
+                            onOpenAppDetails = {
+                                SystemSettingsNavigator.openAppDetails(this@MainActivity)
+                            },
+                            onOpenBatterySettings = {
+                                SystemSettingsNavigator.openBatteryOptimization(this@MainActivity)
+                            },
+                            onOpenAutostartSettings = { rom ->
+                                SystemSettingsNavigator.openAutostartSettings(this@MainActivity, rom)
+                            },
+                            onOpenWechatNotificationSettings = {
+                                SystemSettingsNavigator.openAppNotificationSettings(
+                                    this@MainActivity,
+                                    SystemSettingsNavigator.PKG_WECHAT,
+                                )
+                            },
+                            onOpenAlipayNotificationSettings = {
+                                SystemSettingsNavigator.openAppNotificationSettings(
+                                    this@MainActivity,
+                                    SystemSettingsNavigator.PKG_ALIPAY,
+                                )
+                            },
+                            onToggleAccessibilityCapture = viewModel::setAccessibilityCaptureEnabled,
+                            onOpenUsageAccessSettings = {
+                                SystemSettingsNavigator.openUsageAccess(this@MainActivity)
+                            },
+                            onTogglePasswordlessEnrich = viewModel::setPasswordlessEnrichEnabled,
+                            onToggleAccessibilityDiagnostics = viewModel::setAccessibilityDiagnostics,
+                            onClearAccessibilityLog = viewModel::clearAccessibilityLog,
+                            onSelfCheckAccessibility = viewModel::simulateAccessibilityFlow,
                             onSelfCheck = viewModel::simulateNotification,
                             onRebuildPairs = viewModel::pairTransfersNow,
                             onToggleDiagnostics = viewModel::setNotificationDiagnostics,
@@ -288,6 +441,7 @@ class MainActivity : ComponentActivity() {
                                 onDismissNotice = viewModel::dismissImportNotice,
                             ),
                         )
+                    }
                     }
                 }
             }
@@ -323,52 +477,218 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
     }
+
+    private fun isQuickAddIntent(intent: Intent?): Boolean =
+        intent?.action == ACTION_QUICK_ADD
+
+    companion object {
+        const val ACTION_QUICK_ADD = "com.morchid.ecardledger.ACTION_QUICK_ADD"
+    }
 }
 
 /** 资产页在 pager 里的下标 —— 返回键要退回这里 */
 private const val TAB_ASSET = 1
+private const val TAB_STATS = 2
+private const val TAB_PROFILE = 3
 
 /**
- * 主界面：底部三标签 + 左右滑动切换。
+ * 主界面：底部四标签（流水 / 资产 / 统计 / 我的）+ 左右滑动切换。
  *
- * 打开 App **默认落在资产页**（中间那个）：第一眼看到的是总资产和今日流水。
- * 三个页面放在 HorizontalPager 里，所以左右滑动和点底部按钮是同一套状态，
- * 不会出现「滑过去之后底部高亮没跟上」这种不一致。
+ * 打开 App 依然**默认落在资产页**（下标 1）：第一眼看到总资产与今日流水。
  */
 @Composable
 private fun MainTabs(
     state: UiState,
     viewModel: LedgerViewModel,
     onPush: (Screen) -> Unit,
+    openQuickAddRequest: Boolean = false,
+    onConsumeQuickAddRequest: () -> Unit = {},
 ) {
-    val pagerState = rememberPagerState(initialPage = TAB_ASSET, pageCount = { 3 })
+    val pagerState = rememberPagerState(initialPage = TAB_ASSET, pageCount = { 4 })
     val scope = rememberCoroutineScope()
+    var showQuickAdd by remember { mutableStateOf(false) }
+    var assetEditingEntry by remember { mutableStateOf<LedgerEntry?>(null) }
+    var assetPendingDelete by remember { mutableStateOf<LedgerEntry?>(null) }
+
+    val allTags = remember(state.userTags, state.entries) {
+        (state.userTags + state.entries.flatMap { it.tags }).distinct()
+    }
+
+    LaunchedEffect(openQuickAddRequest) {
+        if (openQuickAddRequest) {
+            showQuickAdd = true
+            onConsumeQuickAddRequest()
+        }
+    }
+
+    // 主界面（非我的页）的普通提示采用底部自动消退轻浮层，2.4 秒后自动收起
+    val toastMessage = if (pagerState.currentPage != TAB_PROFILE) state.message else null
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            delay(2400L)
+            viewModel.consumeMessage()
+        }
+    }
 
     // 返回键：不在资产页 → 先回资产页；已经在资产页 → 不拦截（这时才真的退出）
     BackHandler(enabled = pagerState.currentPage != TAB_ASSET) {
         scope.launch { pagerState.animateScrollToPage(TAB_ASSET) }
     }
 
-    // 自动恢复登录：token 过期时弹一个可见的小窗，靠还活着的 WebView 会话秒拿新 token
-    if (state.restoringLogin) {
-        CampusWebLoginDialog(
-            startUrl = "https://ecard.csu.edu.cn/berserker-auth/cas/login/wisedu" +
-                "?targetUrl=https://ecard.csu.edu.cn/plat-pc/?name=loginTransit",
-            serviceUrl = "https://ecard.csu.edu.cn/berserker-auth/cas/login/wisedu" +
-                "?targetUrl=https://ecard.csu.edu.cn/plat-pc/?name=loginTransit",
-            ecardHost = "ecard.csu.edu.cn",
-            onToken = viewModel::acceptWebToken,
-            onDismiss = { viewModel.dismissRestore() },
+    // 报错仍用明确弹窗提醒，避免一闪而过漏看；普通提示改由下方非打断式 AkToastBanner 呈现
+    if (pagerState.currentPage != TAB_PROFILE) {
+        state.error?.let { text ->
+            AlertDialog(
+                onDismissRequest = viewModel::consumeMessage,
+                containerColor = Ak.PanelSolid,
+                titleContentColor = Ak.Text,
+                textContentColor = Ak.Text,
+                confirmButton = {
+                    TextButton(onClick = viewModel::consumeMessage) { Text("知道了") }
+                },
+                title = { Text("出错了") },
+                text = { Text(text) },
+            )
+        }
+    }
+
+    // 从资产页「今日流水」点击单条直接弹出编辑详情
+    assetPendingDelete?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { assetPendingDelete = null },
+            containerColor = Ak.PanelSolid,
+            titleContentColor = Ak.Text,
+            textContentColor = Ak.Text,
+            title = { Text("删除这条记录？") },
+            text = {
+                Text(
+                    entry.merchant + " · " + yuan(entry.amountCents) + " 元\n\n" +
+                        "删除后不会再被同步或重复通知插回来。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteEntry(entry.orderId)
+                    assetPendingDelete = null
+                }) { Text("删除", color = Ak.Expense) }
+            },
+            dismissButton = {
+                TextButton(onClick = { assetPendingDelete = null }) { Text("取消") }
+            },
+        )
+    }
+
+    assetEditingEntry?.let { entry ->
+        CategoryPickerDialog(
+            entry = entry,
+            onDismiss = { assetEditingEntry = null },
+            onPick = { category ->
+                viewModel.setCategory(entry.orderId, category)
+                assetEditingEntry = null
+            },
+            onPickWithHistory = { category, applyToHistory ->
+                viewModel.setCategory(entry.orderId, category, applyToHistory)
+                assetEditingEntry = null
+            },
+            onDelete = {
+                assetPendingDelete = entry
+                assetEditingEntry = null
+            },
+            onUnpair = if (entry.isTransfer) {
+                {
+                    val gid = entry.transferGroupId
+                    if (!gid.isNullOrBlank()) {
+                        viewModel.unpairTransfer(gid)
+                    } else {
+                        viewModel.setManualTransfer(entry.orderId, false)
+                    }
+                    assetEditingEntry = null
+                }
+            } else null,
+            onMarkTransfer = if (!entry.isTransfer) {
+                {
+                    viewModel.setManualTransfer(entry.orderId, true)
+                    assetEditingEntry = null
+                }
+            } else null,
+            onConfirmAmount = { amountText, income, category ->
+                viewModel.confirmEntry(entry.orderId, amountText, income, category)
+                assetEditingEntry = null
+            },
+            onRename = { newName -> viewModel.renameEntry(entry.orderId, newName) },
+            onRenameWithHistory = { newName, applyToHistory ->
+                viewModel.renameEntry(entry.orderId, newName, applyToHistory)
+            },
+            accounts = state.accounts.filter { it.enabled },
+            timeZoneId = state.schoolTimeZoneId,
+            customCategories = state.customCategories,
+            availableTags = allTags,
+            onSetTags = { tags -> viewModel.setEntryTags(entry.orderId, tags) },
+            onAddCustomCategory = viewModel::addCustomCategory,
+            onAddUserTag = viewModel::addUserTag,
+            onUpdateEntryWithTags = { amountText, income, merchant, category, note, accountId, epochMillis, applyToHistory, tags ->
+                viewModel.updateEntry(
+                    entry.orderId,
+                    amountText,
+                    income,
+                    merchant,
+                    category,
+                    note,
+                    accountId,
+                    epochMillis,
+                    applyToHistory,
+                    tags,
+                )
+                assetEditingEntry = null
+            },
+        )
+    }
+
+    if (showQuickAdd) {
+        val recentMerchants = remember(state.entries) {
+            state.entries.asSequence()
+                .filter { !it.isTransfer && it.kind != LedgerRepository.KIND_NEEDS_REVIEW }
+                .map { it.merchant.trim() }
+                .filter { it.isNotEmpty() && !LedgerRepository.isGenericMerchant(it) }
+                .distinct()
+                .take(8)
+                .toList()
+        }
+        AddEntryDialog(
+            accounts = state.accounts.filter { it.enabled },
+            recentMerchants = recentMerchants,
+            timeZoneId = state.schoolTimeZoneId,
+            customCategories = state.customCategories,
+            availableTags = allTags,
+            onAddCustomCategory = viewModel::addCustomCategory,
+            onAddUserTag = viewModel::addUserTag,
+            onDismiss = { showQuickAdd = false },
+            onConfirm = { amount, income, merchant, category, note, accountId ->
+                viewModel.addManualEntry(amount, income, merchant, category, note, accountId)
+                showQuickAdd = false
+            },
+            onConfirmTimed = { amount, income, merchant, category, note, accountId, epochMillis, keepOpen ->
+                viewModel.addManualEntry(amount, income, merchant, category, note, accountId, epochMillis)
+                if (!keepOpen) showQuickAdd = false
+            },
+            onConfirmWithTags = { amount, income, merchant, category, note, accountId, epochMillis, tags, keepOpen ->
+                viewModel.addManualEntry(amount, income, merchant, category, note, accountId, epochMillis, tags)
+                if (!keepOpen) showQuickAdd = false
+            },
+            onConfirmTransfer = { fromId, toId, amount, note, epochMillis, keepOpen ->
+                viewModel.addManualTransfer(fromId, toId, amount, note, epochMillis)
+                if (!keepOpen) showQuickAdd = false
+            },
         )
     }
 
     Scaffold(
         containerColor = Ak.Bg,
-        // insets 由各页自己处理：顶部风景图要顶到状态栏下面，底栏自己留导航栏高度
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             AkBottomBar(
                 current = pagerState.currentPage,
+                pagePosition = pagerState.currentPage + pagerState.currentPageOffsetFraction,
                 onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
             )
         },
@@ -378,10 +698,10 @@ private fun MainTabs(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            Box(Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
-                // 相邻页预组合：滑动时不会先白一下再出内容
                 beyondViewportPageCount = 1,
             ) { page ->
                 when (page) {
@@ -390,14 +710,26 @@ private fun MainTabs(
                         actions = HomeActions(
                             onSync = { viewModel.syncNow() },
                             onOpenProfile = {},
-                            onSetCategory = viewModel::setCategory,
+                            onSetCategory = { id, cat -> viewModel.setCategory(id, cat) },
+                            onSetCategoryWithHistory = viewModel::setCategory,
                             onAddManual = { amount, income, merchant, category, note, accountId ->
                                 viewModel.addManualEntry(
                                     amount, income, merchant, category, note, accountId,
                                 )
                             },
+                            onAddManualTimed = { amount, income, merchant, category, note, accountId, epoch ->
+                                viewModel.addManualEntry(
+                                    amount, income, merchant, category, note, accountId, epoch,
+                                )
+                            },
+                            onAddManualWithTags = { amount, income, merchant, category, note, accountId, epoch, tags ->
+                                viewModel.addManualEntry(
+                                    amount, income, merchant, category, note, accountId, epoch, tags,
+                                )
+                            },
+                            onAddTransfer = viewModel::addManualTransfer,
                             onDelete = viewModel::deleteEntry,
-                        onMarkTransfer = viewModel::setManualTransfer,
+                            onMarkTransfer = viewModel::setManualTransfer,
                             onDismissNotice = viewModel::consumeMessage,
                             onSelectAccount = viewModel::selectAccount,
                             onUnpairTransfer = viewModel::unpairTransfer,
@@ -405,7 +737,15 @@ private fun MainTabs(
                             onToggleReviewOnly = viewModel::toggleReviewOnly,
                             onDeleteMany = viewModel::deleteEntries,
                             onConfirmEntry = viewModel::confirmEntry,
-                            onRename = viewModel::renameEntry,
+                            onRename = { id, name -> viewModel.renameEntry(id, name) },
+                            onRenameWithHistory = viewModel::renameEntry,
+                            onUpdateEntry = { id, amt, inc, m, cat, n, acc, ep, hist ->
+                                viewModel.updateEntry(id, amt, inc, m, cat, n, acc, ep, hist)
+                            },
+                            onUpdateEntryWithTags = viewModel::updateEntry,
+                            onSetTags = viewModel::setEntryTags,
+                            onAddCustomCategory = viewModel::addCustomCategory,
+                            onAddUserTag = viewModel::addUserTag,
                         ),
                     )
                     TAB_ASSET -> AssetScreen(
@@ -415,7 +755,23 @@ private fun MainTabs(
                             onRemoveHeroImage = viewModel::removeHeroImage,
                             onSetBudget = viewModel::setDailyBudget,
                             onOpenBindings = { onPush(Screen.Bindings) },
+                            onQuickAdd = { showQuickAdd = true },
+                            onOpenEntry = { entry -> assetEditingEntry = entry },
+                            onOpenLedger = { accountId ->
+                                viewModel.selectAccount(accountId)
+                                scope.launch { pagerState.animateScrollToPage(0) }
+                            },
+                            onToggleBalanceHidden = viewModel::toggleBalanceHidden,
                         ),
+                    )
+                    TAB_STATS -> StatsScreen(
+                        entries = state.entries,
+                        heroImages = state.heroImages,
+                        timeZoneId = state.schoolTimeZoneId,
+                        showHero = true,
+                        accounts = state.accounts,
+                        accountBalances = state.accountBalances,
+                        modifier = Modifier.fillMaxSize(),
                     )
                     else -> ProfileScreen(
                         state = state,
@@ -426,36 +782,64 @@ private fun MainTabs(
                             onPickAvatar = viewModel::setAvatar,
                             onSetThemeAccent = viewModel::setThemeAccent,
                             onSetThemeBase = viewModel::setThemeBase,
-                            // 顶部轮换图的设置在「我的 → 外观」里
                             onAddHeroImage = viewModel::addHeroImage,
                             onRemoveHeroImage = viewModel::removeHeroImage,
                             onResetHeroImages = viewModel::resetHeroImages,
                             onSetBudget = viewModel::setDailyBudget,
                             onSetBudgetMode = viewModel::setBudgetMode,
+                            onSetMonthlyBudget = viewModel::setMonthlyBudget,
+                            onSetBudgetPeriod = viewModel::setBudgetPeriod,
+                            onAddCustomCategory = viewModel::addCustomCategory,
+                            onRemoveCustomCategory = viewModel::removeCustomCategory,
+                            onAddUserTag = viewModel::addUserTag,
+                            onRemoveUserTag = viewModel::removeUserTag,
+                            onExportCsv = viewModel::exportCsvToUri,
+                            onExportEncryptedBackup = viewModel::exportEncryptedBackupToUri,
+                            onRestoreEncryptedBackup = viewModel::restoreEncryptedBackupFromUri,
                             onChangePassword = viewModel::changeLocalPassword,
                             onLock = viewModel::lockLocal,
                             onDismissNotice = viewModel::consumeMessage,
                         ),
-                        // 作为主标签时没有"上一级"
                         showBack = false,
                     )
                 }
+            }
+            AnimatedVisibility(
+                visible = toastMessage != null,
+                enter = slideInVertically(tween(180)) { it / 2 } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(160)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 76.dp, bottom = 14.dp),
+            ) {
+                toastMessage?.let { text ->
+                    AkToastBanner(
+                        message = text,
+                        onDismiss = viewModel::consumeMessage,
+                    )
+                }
+            }
             }
         }
     }
 }
 
 /**
- * 底部导航：方舟那套——深色条 + 一条顶线，选中项是黄字 + 顶上的黄短条。
- * 没有涟漪：方舟的交互反馈是"硬"的。
+ * 底部导航：方舟那套——深色条 + 一条顶线，选中项是主题色字 + 随滑动手势连续跟随的主题色短条。
  */
 @Composable
-private fun AkBottomBar(current: Int, onSelect: (Int) -> Unit) {
+private fun AkBottomBar(
+    current: Int,
+    pagePosition: Float,
+    onSelect: (Int) -> Unit,
+) {
     val items = listOf(
         Triple("流水", "LEDGER", 0),
         Triple("资产", "ASSETS", TAB_ASSET),
-        Triple("我的", "PROFILE", 2),
+        Triple("统计", "STATS", TAB_STATS),
+        Triple("我的", "PROFILE", TAB_PROFILE),
     )
+    val tabCount = items.size
     Column(
         Modifier
             .fillMaxWidth()
@@ -463,17 +847,22 @@ private fun AkBottomBar(current: Int, onSelect: (Int) -> Unit) {
             // 全面屏手势条：底栏要自己留出导航栏高度，否则按钮会被盖住
             .navigationBarsPadding(),
     ) {
-        // 顶线：选中项那一段是黄的
-        Row(Modifier.fillMaxWidth().height(2.dp)) {
-            items.forEach { (_, _, index) ->
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(2.dp)
-                        .background(if (index == current) Ak.accent else Ak.Line),
-                )
-            }
-        }
+        // 顶线：主题色指示条随 HorizontalPager 滑动进度 1:1 连续跟随
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(Ak.Line)
+                .drawBehind {
+                    val segW = size.width / tabCount.toFloat()
+                    val clampedPos = pagePosition.coerceIn(0f, (tabCount - 1).toFloat())
+                    drawRect(
+                        color = Ak.accent,
+                        topLeft = Offset(clampedPos * segW, 0f),
+                        size = Size(segW, size.height),
+                    )
+                },
+        )
         Row(Modifier.fillMaxWidth()) {
             items.forEach { (cn, latin, index) ->
                 val selected = index == current

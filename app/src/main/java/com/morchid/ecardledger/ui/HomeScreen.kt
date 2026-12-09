@@ -1,12 +1,15 @@
 ﻿package com.morchid.ecardledger.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,13 +53,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.morchid.ecardledger.data.Account
+import com.morchid.ecardledger.data.AmountExpression
 import com.morchid.ecardledger.data.AutoCategory
 import com.morchid.ecardledger.data.EntrySource
+import com.morchid.ecardledger.data.EntryTags
 import com.morchid.ecardledger.data.LedgerEntry
 import com.morchid.ecardledger.data.LedgerRepository
+import com.morchid.ecardledger.data.school.SchoolTime
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -72,9 +83,16 @@ data class HomeActions(
     val onSync: () -> Unit = {},
     val onOpenProfile: () -> Unit = {},
     val onSetCategory: (orderId: String, category: String) -> Unit = { _, _ -> },
+    val onSetCategoryWithHistory: ((orderId: String, category: String, applyToHistory: Boolean) -> Unit)? = null,
     val onAddManual:
         (amount: String, isIncome: Boolean, merchant: String, category: String, note: String, accountId: String?) -> Unit =
         { _, _, _, _, _, _ -> },
+    val onAddManualTimed:
+        ((amount: String, isIncome: Boolean, merchant: String, category: String, note: String, accountId: String?, epochMillis: Long) -> Unit)? = null,
+    val onAddManualWithTags:
+        ((amount: String, isIncome: Boolean, merchant: String, category: String, note: String, accountId: String?, epochMillis: Long, tags: List<String>) -> Unit)? = null,
+    val onAddTransfer:
+        ((fromAccountId: String, toAccountId: String, amount: String, note: String, epochMillis: Long) -> Unit)? = null,
     val onDelete: (orderId: String) -> Unit = {},
     val onDismissNotice: () -> Unit = {},
     val onSelectAccount: (accountId: String?) -> Unit = {},
@@ -87,6 +105,14 @@ data class HomeActions(
     val onConfirmEntry: (orderId: String, amountText: String, isIncome: Boolean, category: String) -> Unit =
         { _, _, _, _ -> },
     val onRename: (orderId: String, newName: String) -> Unit = { _, _ -> },
+    val onRenameWithHistory: ((orderId: String, newName: String, applyToHistory: Boolean) -> Unit)? = null,
+    val onUpdateEntry:
+        ((orderId: String, amountText: String, isIncome: Boolean, merchant: String, category: String, note: String, accountId: String, epochMillis: Long, applyToHistory: Boolean) -> Unit)? = null,
+    val onUpdateEntryWithTags:
+        ((orderId: String, amountText: String, isIncome: Boolean, merchant: String, category: String, note: String, accountId: String, epochMillis: Long, applyToHistory: Boolean, tags: List<String>) -> Unit)? = null,
+    val onSetTags: ((orderId: String, tags: List<String>) -> Unit)? = null,
+    val onAddCustomCategory: ((topCategory: String, subCategory: String) -> Unit)? = null,
+    val onAddUserTag: ((tag: String) -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -227,6 +253,8 @@ internal fun AssetsCard(
     onBindCampus: () -> Unit,
     /** 资产页把总资产放在顶部动画区，这里就不要再重复一遍 */
     showTotal: Boolean = true,
+    /** 非 null 时点击账户行可直达该账户的流水筛选 */
+    onAccountClick: ((Account) -> Unit)? = null,
 ) {
     val visibleAccounts = state.accounts.filter { it.enabled }
     // 用「当前余额」而不是账户表里的快照值：
@@ -236,36 +264,79 @@ internal fun AssetsCard(
     // 有账户但余额是 0 且需要手动维护 —— 提示去哪儿填
     val hasUnfilledManual = visibleAccounts.any { it.balanceManual && balanceOf(it) == 0L }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-        ),
+    // 统一使用 AkPanel 切角面板：在资产页里与上方的今日流水/预算/分类占比左右严丝合缝对齐
+    AkPanel(
+        modifier = if (showTotal) {
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+        } else {
+            Modifier.fillMaxWidth()
+        },
+        tag = "ACCOUNTS",
+        accent = Ak.accent,
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column {
             if (showTotal) {
-                Text("总资产", style = MaterialTheme.typography.labelMedium)
+                Text("总资产", color = Ak.TextDim, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "¥ " + yuan(totalCents),
-                    style = MaterialTheme.typography.headlineLarge,
+                    if (state.balanceHidden) "¥ ****" else "¥ " + yuan(totalCents),
+                    color = Ak.Text,
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontFeatureSettings = AkTnumFeature,
+                    ),
                     fontWeight = FontWeight.Bold,
                 )
             } else {
-                Text("账户", style = MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(width = 3.dp, height = 14.dp)
+                            .background(Ak.accent),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("账户", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
+                    Text("BALANCE", color = Ak.TextFaint, fontSize = 10.sp, letterSpacing = 2.sp)
+                }
             }
             Spacer(Modifier.height(6.dp))
             Text(
                 "${visibleAccounts.size} 个账户 · 上次同步 " + (state.lastSync ?: "从未"),
+                color = Ak.TextDim,
                 style = MaterialTheme.typography.bodySmall,
             )
             state.card?.let { card ->
                 Text(
                     card.cardName + " · " + card.ownerName,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Ak.TextFaint,
+                )
+            }
+            if (state.cardStatus.frozen || state.cardStatus.lost) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    buildString {
+                        append("⚠️ 校园卡异常：")
+                        if (state.cardStatus.frozen) append("已冻结 ")
+                        if (state.cardStatus.lost) append("已挂失")
+                    }.trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ak.Expense,
+                )
+            }
+            if (state.cardStatus.pendingBalanceCents > 0L) {
+                Text(
+                    if (state.balanceHidden) {
+                        "待圈存余额：¥****（贴机后自动到账）"
+                    } else {
+                        "待圈存余额：¥" + yuan(state.cardStatus.pendingBalanceCents) + "（贴机后自动到账）"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = AkTnumFeature,
+                    ),
+                    color = Ak.TextDim,
                 )
             }
 
@@ -273,24 +344,53 @@ internal fun AssetsCard(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     "还没有账户。绑定校园卡、或在「我的 → 绑定中心」开启微信/支付宝。",
+                    color = Ak.TextDim,
                     style = MaterialTheme.typography.bodySmall,
                 )
             } else {
                 Spacer(Modifier.height(10.dp))
-                visibleAccounts.forEach { account ->
-                    Row(
+                AkLine()
+                Spacer(Modifier.height(6.dp))
+                visibleAccounts.forEachIndexed { idx, account ->
+                    val rowMod = if (onAccountClick != null) {
                         Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(account.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "¥ " + yuan(balanceOf(account)) +
-                                if (account.balanceManual) " · 手动" else "",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                            .clickable { onAccountClick(account) }
+                            .padding(vertical = 7.dp)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 5.dp)
                     }
+                    Row(
+                        rowMod,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            account.name,
+                            color = Ak.Text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            (if (state.balanceHidden) "¥ ****" else "¥ " + yuan(balanceOf(account))) +
+                                if (account.balanceManual) " · 手动" else "",
+                            color = Ak.Text,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFeatureSettings = AkTnumFeature,
+                            ),
+                            fontWeight = FontWeight.Medium,
+                        )
+                        if (onAccountClick != null) {
+                            Spacer(Modifier.width(4.dp))
+                            Text("›", color = Ak.TextFaint, fontSize = 13.sp)
+                        }
+                    }
+                    if (idx < visibleAccounts.lastIndex) AkLine()
                 }
             }
 
@@ -300,6 +400,7 @@ internal fun AssetsCard(
                 Text(
                     "校园卡还没绑定。绑定后余额和流水会自动同步进来；" +
                         "不绑也能用手动记账、以及微信/支付宝的通知记账。",
+                    color = Ak.TextDim,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -311,7 +412,7 @@ internal fun AssetsCard(
                 Text(
                     "微信/支付宝的余额要手动填：在「我的 → 绑定中心」里改。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Ak.TextFaint,
                 )
             }
 
@@ -321,7 +422,7 @@ internal fun AssetsCard(
                 Text(
                     "自动同步失败：$text",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = Ak.Expense,
                 )
             }
             // 频率限制 / 风控冻结期间：说明「为什么现在不能同步、还要等多久」。
@@ -331,7 +432,7 @@ internal fun AssetsCard(
                 Text(
                     "⏳ $text",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary,
+                    color = Ak.Warning,
                 )
             }
         }
@@ -499,75 +600,124 @@ internal fun EntryRow(
     checked: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 批量模式下每行前面加勾选框
-        if (selectable) {
-            Checkbox(checked = checked, onCheckedChange = { onClick() })
-            Spacer(Modifier.width(4.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(entry.merchant, style = MaterialTheme.typography.bodyLarge)
-                if (entry.isTransfer) {
-                    Spacer(Modifier.width(6.dp))
-                    MiniTag("转账", MaterialTheme.colorScheme.tertiaryContainer)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 批量模式下每行前面加勾选框
+            if (selectable) {
+                Checkbox(checked = checked, onCheckedChange = { onClick() })
+                Spacer(Modifier.width(4.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        entry.merchant,
+                        color = Ak.Text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (entry.isTransfer) {
+                        Spacer(Modifier.width(6.dp))
+                        MiniTag("转账", Ak.accentGlow, Ak.Text)
+                    }
+                    if (entry.kind == LedgerRepository.KIND_NEEDS_REVIEW) {
+                        Spacer(Modifier.width(6.dp))
+                        MiniTag("待确认", Ak.Expense.copy(alpha = 0.16f), Ak.Expense)
+                    }
                 }
-                if (entry.kind == LedgerRepository.KIND_NEEDS_REVIEW) {
-                    Spacer(Modifier.width(6.dp))
-                    MiniTag("待确认", MaterialTheme.colorScheme.errorContainer)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    buildString {
+                        append(entry.timeText)
+                        accountLabel?.let { append(" · ").append(it) }
+                        if (entry.manual) append(" · 手动")
+                        if (entry.source == EntrySource.NOTIFICATION) append(" · 通知")
+                        if (entry.source == EntrySource.ACCESSIBILITY) append(" · 支付页")
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFeatureSettings = AkTnumFeature,
+                    ),
+                    color = Ak.TextDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (entry.tags.isNotEmpty()) {
+                    Spacer(Modifier.height(3.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        entry.tags.forEach { tag ->
+                            Text(
+                                "#$tag",
+                                color = Ak.accent,
+                                fontSize = 10.sp,
+                                modifier = Modifier
+                                    .background(Ak.accentGlow, RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
+                if (entry.note.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        entry.note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Ak.TextFaint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                buildString {
-                    append(entry.timeText)
-                    accountLabel?.let { append(" · ").append(it) }
-                    if (entry.manual) append(" · 手动")
-                    if (entry.source == EntrySource.NOTIFICATION) append(" · 通知")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    (if (entry.isIncome) "+" else "-") + yuan(entry.amountCents),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFeatureSettings = AkTnumFeature,
+                    ),
+                    color = if (entry.isIncome) Ak.Income else Ak.Expense,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    entry.category.ifEmpty { "未分类" },
+                    color = Ak.TextDim,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .background(Ak.PanelHigh, RoundedCornerShape(3.dp))
+                        .border(1.dp, Ak.Line, RoundedCornerShape(3.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                (if (entry.isIncome) "+" else "-") + yuan(entry.amountCents),
-                style = MaterialTheme.typography.titleMedium,
-                color = if (entry.isIncome) Color(0xFF2E7D32) else Color(0xFFC62828),
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                entry.category.ifEmpty { "未分类" },
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier
-                    .background(
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        RoundedCornerShape(6.dp),
-                    )
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
+        AkLine(Modifier.padding(horizontal = 16.dp))
     }
 }
 
 @Composable
-private fun MiniTag(text: String, color: Color) {
+private fun MiniTag(text: String, bgColor: Color, textColor: Color = Ak.Text) {
     Text(
         text,
+        color = textColor,
         style = MaterialTheme.typography.labelSmall,
         modifier = Modifier
-            .background(color, RoundedCornerShape(4.dp))
-            .padding(horizontal = 4.dp, vertical = 1.dp),
+            .background(bgColor, RoundedCornerShape(3.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CategoryPickerDialog(
     entry: LedgerEntry,
@@ -581,21 +731,70 @@ internal fun CategoryPickerDialog(
     onConfirmAmount: ((amountText: String, isIncome: Boolean, category: String) -> Unit)? = null,
     /** 改名（交易对方/商户）；null 表示这个入口不提供改名 */
     onRename: ((newName: String) -> Unit)? = null,
+    /** 可选：全字段编辑时供切换归属账户 */
+    accounts: List<Account> = emptyList(),
+    timeZoneId: String = "Asia/Shanghai",
+    customCategories: List<String> = emptyList(),
+    availableTags: List<String> = EntryTags.DEFAULT_TAGS,
+    onPickWithHistory: ((category: String, applyToHistory: Boolean) -> Unit)? = null,
+    onRenameWithHistory: ((newName: String, applyToHistory: Boolean) -> Unit)? = null,
+    onUpdateEntry: ((amountText: String, isIncome: Boolean, merchant: String, category: String, note: String, accountId: String, epochMillis: Long, applyToHistory: Boolean) -> Unit)? = null,
+    onUpdateEntryWithTags: ((amountText: String, isIncome: Boolean, merchant: String, category: String, note: String, accountId: String, epochMillis: Long, applyToHistory: Boolean, tags: List<String>) -> Unit)? = null,
+    onSetTags: ((List<String>) -> Unit)? = null,
+    onAddCustomCategory: ((topCategory: String, subCategory: String) -> Unit)? = null,
+    onAddUserTag: ((tag: String) -> Unit)? = null,
 ) {
-    // 待确认记录需要用户自己填金额和方向，所以这里要有局部状态
+    // 待确认记录需要用户自己填金额和方向，所以这里要有局部状态；
+    // 绑定 entry.orderId 避免复用旧状态，并沿用 entry.isIncome（收到红包/转账待确认默认选中「收入」）
     val needsReview = entry.kind == LedgerRepository.KIND_NEEDS_REVIEW
-    var amountText by remember { mutableStateOf("") }
-    var income by remember { mutableStateOf(false) }
-    var category by remember { mutableStateOf(entry.category.ifBlank { "其他" }) }
-    var name by remember { mutableStateOf(entry.merchant) }
-    var renaming by remember { mutableStateOf(false) }
+    val categoryTree = remember(customCategories) { AutoCategory.mergedTree(customCategories) }
+    val topCategories = remember(categoryTree) { categoryTree.keys.toList() }
+    val zone = remember(timeZoneId) { SchoolTime.zoneOf(timeZoneId) }
+    val initDateTime = remember(entry.orderId, timeZoneId) {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
+            .apply { timeZone = zone }
+            .format(Date(entry.epochMillis))
+    }
+    var amountText by remember(entry.orderId) { mutableStateOf("") }
+    var income by remember(entry.orderId) { mutableStateOf(entry.isIncome) }
+    var category by remember(entry.orderId) { mutableStateOf(entry.category.ifBlank { "其他" }) }
+    var name by remember(entry.orderId) { mutableStateOf(entry.merchant) }
+    var renaming by remember(entry.orderId) { mutableStateOf(false) }
+    /** 展开全字段编辑（金额/方向/时间/账户/备注/分类/标签）—— 默认折叠，保证弹窗干净且单测不卡死 */
+    var editingDetails by remember(entry.orderId) { mutableStateOf(false) }
+    var editAmount by remember(entry.orderId) { mutableStateOf(yuan(entry.amountCents)) }
+    var editIncome by remember(entry.orderId) { mutableStateOf(entry.isIncome) }
+    var editMerchant by remember(entry.orderId) { mutableStateOf(entry.merchant) }
+    var editCategory by remember(entry.orderId) { mutableStateOf(entry.category.ifBlank { "其他" }) }
+    var editNote by remember(entry.orderId) { mutableStateOf(entry.note) }
+    var editAccountId by remember(entry.orderId) { mutableStateOf(entry.accountId) }
+    var editDateTime by remember(entry.orderId) { mutableStateOf(initDateTime) }
+    var currentTags by remember(entry.orderId) { mutableStateOf(entry.tags) }
+    var addingCustomCat by remember(entry.orderId) { mutableStateOf(false) }
+    var customCatInput by remember(entry.orderId) { mutableStateOf("") }
+    var addingTag by remember(entry.orderId) { mutableStateOf(false) }
+    var customTagInput by remember(entry.orderId) { mutableStateOf("") }
+    var applyToHistory by remember(entry.orderId) { mutableStateOf(false) }
+    val allTags = remember(availableTags, currentTags) { (availableTags + currentTags).distinct() }
+    val canLearnHistory = !LedgerRepository.isGenericMerchant(entry.merchant)
     /** 分类的二级选择：非 null 表示正在看这个一级分类的二级选项 */
-    var pendingTop by remember { mutableStateOf<String?>(null) }
+    var pendingTop by remember(entry.orderId) { mutableStateOf<String?>(null) }
     // 提交后收键盘
     val dismissKeyboard = rememberDismissKeyboard()
 
+    fun commitCategoryPick(picked: String) {
+        if (onPickWithHistory != null) {
+            onPickWithHistory(picked, applyToHistory && canLearnHistory)
+        } else {
+            onPick(picked)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Ak.PanelSolid,
+        titleContentColor = Ak.Text,
+        textContentColor = Ak.Text,
         title = { Text(entry.merchant) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -604,6 +803,32 @@ internal fun CategoryPickerDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (currentTags.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        currentTags.forEach { tag ->
+                            Text(
+                                "#$tag",
+                                color = Ak.accent,
+                                fontSize = 10.sp,
+                                modifier = Modifier
+                                    .background(Ak.accentGlow, RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
+                if (entry.note.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "备注：" + entry.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 if (entry.isTransfer) {
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -621,11 +846,8 @@ internal fun CategoryPickerDialog(
                     )
                 }
 
-                // 改名：账单/通知里的名字经常没法看（「商户消费」「POS消费」），
-                // 改成自己认得的说法（「三食堂」「充饭卡」）是刚需。
-                // **触发按钮在对话框底部**（和删除/取消并列）；点了才展开这个输入框 ——
-                // 一是对话框干净，二是 Robolectric 渲染带输入框的对话框会卡死（踩过一次）。
-                if (onRename != null && renaming) {
+                // 改名（展开才显示输入框）
+                if ((onRename != null || onRenameWithHistory != null) && renaming && !editingDetails) {
                     Spacer(Modifier.height(10.dp))
                     Row(
                         Modifier.fillMaxWidth(),
@@ -641,20 +863,230 @@ internal fun CategoryPickerDialog(
                         )
                         Button(
                             onClick = {
-                                onRename(name)
+                                if (onRenameWithHistory != null) {
+                                    onRenameWithHistory(name, applyToHistory && canLearnHistory)
+                                } else {
+                                    onRename?.invoke(name)
+                                }
                                 dismissKeyboard()
                             },
                             enabled = name.isNotBlank() && name != entry.merchant,
                         ) { Text("保存") }
                     }
+                    if (canLearnHistory && onRenameWithHistory != null) {
+                        Spacer(Modifier.height(4.dp))
+                        FilterChip(
+                            selected = applyToHistory,
+                            onClick = { applyToHistory = !applyToHistory },
+                            label = { Text("同步改历史同名流水（并记住别名）") },
+                        )
+                    }
                 }
 
-                if (needsReview && onConfirmAmount != null) {
+                // 全字段编辑面板（点底部「编辑详情」展开）
+                if (editingDetails && (onUpdateEntryWithTags != null || onUpdateEntry != null)) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("编辑账目详情", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !editIncome,
+                            onClick = { editIncome = false },
+                            label = { Text("支出") },
+                        )
+                        FilterChip(
+                            selected = editIncome,
+                            onClick = { editIncome = true },
+                            label = { Text("收入") },
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val evalPreview = remember(editAmount) {
+                        if (AmountExpression.looksLikeExpression(editAmount)) {
+                            AmountExpression.evalToCents(editAmount, allowZero = false)
+                        } else {
+                            null
+                        }
+                    }
+                    OutlinedTextField(
+                        value = editAmount,
+                        onValueChange = { editAmount = it },
+                        label = { Text("金额（元，支持如 38/2）") },
+                        supportingText = evalPreview?.let { cents ->
+                            { Text("计算结果：¥${yuan(cents)}") }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = editMerchant,
+                        onValueChange = { editMerchant = it },
+                        label = { Text("商户 / 名称") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = editDateTime,
+                        onValueChange = { editDateTime = it },
+                        label = { Text("时间（yyyy-MM-dd HH:mm）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val timeFmt = remember(zone) {
+                            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).apply { timeZone = zone }
+                        }
+                        TextButton(onClick = { editDateTime = timeFmt.format(Date()) }) {
+                            Text("现在", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = {
+                            val cal = Calendar.getInstance(zone).apply { add(Calendar.DAY_OF_MONTH, -1) }
+                            editDateTime = timeFmt.format(cal.time)
+                        }) {
+                            Text("昨天此时", fontSize = 12.sp)
+                        }
+                    }
+                    if (accounts.size > 1) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("归属账户", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            accounts.forEach { acc ->
+                                FilterChip(
+                                    selected = acc.id == editAccountId,
+                                    onClick = { editAccountId = acc.id },
+                                    label = { Text(acc.name) },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("分类（当前：$editCategory）", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        topCategories.forEach { topCat ->
+                            FilterChip(
+                                selected = AutoCategory.topLevel(editCategory) == topCat,
+                                onClick = { editCategory = topCat },
+                                label = { Text(topCat) },
+                            )
+                        }
+                    }
+                    val editSubs = categoryTree[AutoCategory.topLevel(editCategory)].orEmpty()
+                    if (editSubs.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            editSubs.forEach { sub ->
+                                val full = "${AutoCategory.topLevel(editCategory)}/$sub"
+                                FilterChip(
+                                    selected = editCategory == full,
+                                    onClick = { editCategory = full },
+                                    label = { Text(sub) },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("标签（可多选）", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        allTags.forEach { tag ->
+                            val picked = tag in currentTags
+                            FilterChip(
+                                selected = picked,
+                                onClick = {
+                                    currentTags = if (picked) currentTags - tag else (currentTags + tag).distinct()
+                                },
+                                label = { Text("#$tag", fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = editNote,
+                        onValueChange = { editNote = it },
+                        label = { Text("备注") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (canLearnHistory) {
+                        Spacer(Modifier.height(6.dp))
+                        FilterChip(
+                            selected = applyToHistory,
+                            onClick = { applyToHistory = !applyToHistory },
+                            label = { Text("同步更新历史同名流水的分类/名称") },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val parsedEpoch = SchoolTime.parseWallClock(
+                                    if (editDateTime.trim().length == 16) "${editDateTime.trim()}:00" else editDateTime.trim(),
+                                    timeZoneId,
+                                ) ?: entry.epochMillis
+                                if (onUpdateEntryWithTags != null) {
+                                    onUpdateEntryWithTags(
+                                        editAmount,
+                                        editIncome,
+                                        editMerchant,
+                                        editCategory,
+                                        editNote,
+                                        editAccountId,
+                                        parsedEpoch,
+                                        applyToHistory && canLearnHistory,
+                                        currentTags,
+                                    )
+                                } else {
+                                    onUpdateEntry?.invoke(
+                                        editAmount,
+                                        editIncome,
+                                        editMerchant,
+                                        editCategory,
+                                        editNote,
+                                        editAccountId,
+                                        parsedEpoch,
+                                        applyToHistory && canLearnHistory,
+                                    )
+                                }
+                                dismissKeyboard()
+                            },
+                            enabled = AmountExpression.evalToCents(editAmount, allowZero = false) != null,
+                        ) { Text("保存修改") }
+                        TextButton(onClick = { editingDetails = false }) { Text("收起") }
+                    }
+                } else if (needsReview && onConfirmAmount != null) {
                     // 「待确认」的正确出路就是补全，而不是只能删掉
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "这笔通知没识别出金额。填上金额再选收/支，它就正常入账，" +
-                            "账户余额也会跟着更新。",
+                        if (entry.source == EntrySource.ACCESSIBILITY) {
+                            "该笔记录金额受系统隐私保护未能自动读取，补充金额并选择收支方向即可入账（也可稍后导入官方账单自动补全）。"
+                        } else {
+                            "这条通知未包含金额，补充金额并选择收支方向即可入账，账户余额会自动更新。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(8.dp))
@@ -688,12 +1120,31 @@ internal fun CategoryPickerDialog(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        AutoCategory.DEFAULT_CATEGORIES.forEach { item ->
+                        topCategories.forEach { item ->
                             FilterChip(
-                                selected = item == category,
+                                selected = AutoCategory.topLevel(category) == item,
                                 onClick = { category = item },
                                 label = { Text(item) },
                             )
+                        }
+                    }
+                    val reviewSubs = categoryTree[AutoCategory.topLevel(category)].orEmpty()
+                    if (reviewSubs.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            reviewSubs.forEach { sub ->
+                                val full = "${AutoCategory.topLevel(category)}/$sub"
+                                FilterChip(
+                                    selected = category == full,
+                                    onClick = { category = if (category == full) AutoCategory.topLevel(category) else full },
+                                    label = { Text(sub, fontSize = 11.sp) },
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -709,52 +1160,190 @@ internal fun CategoryPickerDialog(
                     val top = pendingTop
                     if (top == null) {
                         Text("选择分类", style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.height(8.dp))
-                        AutoCategory.DEFAULT_CATEGORIES.chunked(3).forEach { row ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                row.forEach { item ->
-                                    AssistChip(
-                                        // 有二级分类的先展开，没有的直接落库
-                                        onClick = {
-                                            if (AutoCategory.subsOf(item).isEmpty()) {
-                                                onPick(item)
-                                            } else {
-                                                pendingTop = item
-                                            }
-                                        },
-                                        label = { Text(item) },
-                                    )
-                                }
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                        ) {
+                            topCategories.forEach { item ->
+                                AssistChip(
+                                    // 有二级分类的先展开，没有的直接落库
+                                    onClick = {
+                                        if (categoryTree[item].orEmpty().isEmpty()) {
+                                            commitCategoryPick(item)
+                                        } else {
+                                            pendingTop = item
+                                            addingCustomCat = false
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            item,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        if (onAddCustomCategory != null) {
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(onClick = { addingCustomCat = !addingCustomCat }) {
+                                Text(if (addingCustomCat) "收起自定义分类" else "+ 自定义分类", fontSize = 12.sp)
                             }
                         }
                     } else {
-                        // 二级分类：购物 → 衣物 / 日用品 …；也可以只记到一级
+                        // 二级分类按实际字条宽度流式排布，避免单个分类名内部换行
                         Text("$top · 再选一层（可不选）", style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.height(8.dp))
-                        AutoCategory.subsOf(top).chunked(3).forEach { row ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                row.forEach { sub ->
-                                    AssistChip(
-                                        onClick = { onPick("$top/$sub") },
-                                        label = { Text(sub) },
-                                    )
-                                }
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                        ) {
+                            categoryTree[top].orEmpty().forEach { sub ->
+                                AssistChip(
+                                    onClick = { commitCategoryPick("$top/$sub") },
+                                    label = {
+                                        Text(
+                                            sub,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                )
                             }
                         }
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextButton(onClick = { commitCategoryPick(top) }) {
+                                Text("只记到「$top」", maxLines = 1, softWrap = false)
+                            }
+                            if (onAddCustomCategory != null) {
+                                TextButton(onClick = { addingCustomCat = !addingCustomCat }) {
+                                    Text("+ 新增子类", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            TextButton(onClick = { pendingTop = null; addingCustomCat = false }) {
+                                Text("返回", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                    if (addingCustomCat && onAddCustomCategory != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = customCatInput,
+                                onValueChange = { customCatInput = it },
+                                label = {
+                                    Text(if (top != null) "新增「$top」子分类" else "新分类（如 宠物 或 兴趣/摄影）")
+                                },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = {
+                                    val raw = customCatInput.trim()
+                                    val full = if (top != null) {
+                                        onAddCustomCategory(top, raw)
+                                        AutoCategory.normalizeCustom(top, raw)
+                                    } else {
+                                        val cTop = AutoCategory.topLevel(raw)
+                                        val cSub = AutoCategory.subLevel(raw)
+                                        onAddCustomCategory(cTop, cSub)
+                                        AutoCategory.normalizeCustom(cTop, cSub)
+                                    }
+                                    if (full.isNotEmpty()) {
+                                        customCatInput = ""
+                                        addingCustomCat = false
+                                        dismissKeyboard()
+                                        commitCategoryPick(full)
+                                    }
+                                },
+                                enabled = customCatInput.isNotBlank(),
+                            ) { Text("添加") }
+                        }
+                    }
+                    if (canLearnHistory && onPickWithHistory != null) {
                         Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TextButton(onClick = { onPick(top) }) { Text("只记到「$top」") }
-                            TextButton(onClick = { pendingTop = null }) { Text("返回") }
+                        FilterChip(
+                            selected = applyToHistory,
+                            onClick = { applyToHistory = !applyToHistory },
+                            label = { Text("同步归类历史同名（自动记住规则）", fontSize = 11.sp) },
+                        )
+                    }
+                    // 快捷多标签区：点选即生效，并支持随手新建自定义标签
+                    if (onSetTags != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("标签（可多选）", style = MaterialTheme.typography.labelLarge)
+                            TextButton(onClick = { addingTag = !addingTag }) {
+                                Text(if (addingTag) "收起" else "+ 新标签", fontSize = 12.sp)
+                            }
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            allTags.forEach { tag ->
+                                val picked = tag in currentTags
+                                FilterChip(
+                                    selected = picked,
+                                    onClick = {
+                                        val next = if (picked) currentTags - tag else (currentTags + tag).distinct()
+                                        currentTags = next
+                                        onSetTags(next)
+                                    },
+                                    label = { Text("#$tag", fontSize = 11.sp) },
+                                )
+                            }
+                        }
+                        if (addingTag) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = customTagInput,
+                                    onValueChange = { customTagInput = it },
+                                    label = { Text("输入新标签名（如 报销、双十一）") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    onClick = {
+                                        val clean = EntryTags.normalize(customTagInput)
+                                        if (clean.isNotEmpty()) {
+                                            onAddUserTag?.invoke(clean)
+                                            val next = (currentTags + clean).distinct()
+                                            currentTags = next
+                                            onSetTags(next)
+                                            customTagInput = ""
+                                            addingTag = false
+                                            dismissKeyboard()
+                                        }
+                                    },
+                                    enabled = EntryTags.normalize(customTagInput).isNotEmpty(),
+                                ) { Text("打上") }
+                            }
                         }
                     }
                 }
@@ -782,18 +1371,25 @@ internal fun CategoryPickerDialog(
 
                 if (onUnpair != null) {
                     Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = onUnpair) { Text("解除转账配对") }
+                    TextButton(onClick = onUnpair) {
+                        Text(if (entry.transferGroupId?.startsWith("transfer-") == true) "解除转账配对" else "取消内部转账标记")
+                    }
                 }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-        // 「改名称」和「删除」并列放在下面 —— 真机反馈要求的（原来它孤零零待在正文里）
+        // 「编辑详情」「改名称」和「删除」并列放在下面
         dismissButton = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) { Text("删除", color = Ak.Expense) }
                 }
-                if (onRename != null && !renaming) {
+                if ((onUpdateEntryWithTags != null || onUpdateEntry != null) && !editingDetails && !needsReview) {
+                    TextButton(onClick = {
+                        editingDetails = true
+                        renaming = false
+                    }) { Text("编辑详情") }
+                } else if ((onRename != null || onRenameWithHistory != null) && !renaming && !editingDetails) {
                     TextButton(onClick = { renaming = true }) { Text("改名称") }
                 }
             }

@@ -181,15 +181,15 @@ fun LocalAuthScreen(
             ),
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("关于这个账号", style = MaterialTheme.typography.labelLarge)
-                Bullet("它**只存在这台手机上**：不联网、不上传、我们看不到你的密码。")
-                Bullet("它**不是学校账号**。校园卡、微信、支付宝是在登录之后按需「绑定」的。")
-                Bullet("密码用加盐哈希保存，明文不落盘。")
-                Bullet("因为纯本地，**没有找回密码** —— 忘了只能清数据重来。这是为了不给锁留后门。")
+                Text("账号说明", style = MaterialTheme.typography.labelLarge)
+                Bullet("账号只存在这台手机上，纯离线运行，不联网也不上传数据。")
+                Bullet("这不是学校账号，校园卡、微信和支付宝在进入后按需绑定。")
+                Bullet("密码仅在本地加密保存，不会保存明文。")
+                Bullet("纯本地账号没有找回密码功能，请妥善记住，遗忘后需清除应用数据重设。")
                 if (!registering) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "忘了密码？没有后门可走，只能在系统设置里清除本 App 数据后重新开始。",
+                        "忘记密码无法找回，请在系统应用设置中清除本应用数据后重新创建。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )

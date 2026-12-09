@@ -3,11 +3,21 @@ package com.morchid.ecardledger.ui
 import android.app.Application
 import android.content.Context
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.morchid.ecardledger.accessibility.AccessibilityState
+import com.morchid.ecardledger.accessibility.CheckoutDraft
+import com.morchid.ecardledger.accessibility.CheckoutDraftCache
+import com.morchid.ecardledger.accessibility.PaymentAccessibilityService
+import com.morchid.ecardledger.accessibility.PaymentScreenParser
+import com.morchid.ecardledger.accessibility.ScreenParseResult
 import com.morchid.ecardledger.data.Account
 import com.morchid.ecardledger.data.AccountType
+import com.morchid.ecardledger.data.AmountExpression
+import com.morchid.ecardledger.data.AuthException
+import com.morchid.ecardledger.data.BackupManager
 import com.morchid.ecardledger.data.BillFileReader
 import com.morchid.ecardledger.data.BillImporter
 import com.morchid.ecardledger.data.ImageStore
@@ -16,15 +26,26 @@ import com.morchid.ecardledger.data.CardInfo
 import com.morchid.ecardledger.data.LedgerEntry
 import com.morchid.ecardledger.data.LedgerRepository
 import com.morchid.ecardledger.data.NotificationLogEntry
+import com.morchid.ecardledger.data.school.SchoolProfile
+import com.morchid.ecardledger.data.school.SchoolProfileCodec
+import com.morchid.ecardledger.data.school.SchoolRegistry
+import com.morchid.ecardledger.notification.ForegroundAppResolver
 import com.morchid.ecardledger.notification.NotificationParse
 import com.morchid.ecardledger.notification.ParsedPayment
 import com.morchid.ecardledger.notification.PaymentNotificationParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.net.URL
+import java.util.concurrent.atomic.AtomicLong
 
 data class UiState(
     val loggedIn: Boolean = false,
@@ -76,8 +97,14 @@ data class UiState(
     val schoolName: String = "",
     /** 当前选中的院校 id（绑定中心的选择器用） */
     val schoolId: String = "",
+    /** 当前院校时区（流水日/月/年分组、日期条与统计页统一使用，替换硬编码 Asia/Shanghai） */
+    val schoolTimeZoneId: String = "Asia/Shanghai",
     /** 学校统一身份认证的登录页地址（网页登录用） */
     val webLoginUrl: String = "",
+    /** 学校 CAS 回调到校园卡站点的地址（多校适配，避免界面硬编码中南大学） */
+    val webServiceUrl: String = "",
+    /** 校园卡站点域名（用于校验网页登录回传 token 的来源域） */
+    val ecardHost: String = "",
     /** 首次运行的权限引导是否走过了 */
     val permissionsOnboarded: Boolean = false,
     /** 是否已把本 App 加入电池优化白名单（不豁免的话后台容易被杀，漏记通知） */
@@ -90,6 +117,20 @@ data class UiState(
     val notifDiagnostics: Boolean = false,
     /** 最近的判定记录（新的在前）。默认关闭时不记录。 */
     val notifLog: List<NotificationLogEntry> = emptyList(),
+    /** 系统无障碍设置里是否已勾选本 App */
+    val accessibilityEnabledInSystem: Boolean = false,
+    /** 无障碍服务此刻是否连着（同进程标记） */
+    val accessibilityConnected: Boolean = false,
+    /** 应用内无障碍支付页静默读取开关 */
+    val accessibilityCaptureEnabled: Boolean = true,
+    /** 系统「使用情况访问权限」是否已开启（免密方案 3 方式 A 可选增强） */
+    val usageStatsGranted: Boolean = false,
+    /** 免密支付商户/付款方式三层补全开关（方案 1 通知交叉 + 方案 2 小程序标题 + 方案 3 按需前台 App） */
+    val passwordlessEnrichEnabled: Boolean = true,
+    /** 无障碍页面诊断开关（默认关闭） */
+    val accessibilityDiagnostics: Boolean = false,
+    /** 无障碍页面诊断记录（仅记录支付相关页，不记录聊天） */
+    val accessibilityLog: List<NotificationLogEntry> = emptyList(),
     /**
      * 各账户**当前**余额（账户 id → 分）。
      *
@@ -126,10 +167,36 @@ data class UiState(
     val todayEntries: List<LedgerEntry> = emptyList(),
     /** 主题色枚举名；空串 = 默认水色 */
     val themeAccent: String = "",
-    /** 存下来的额度（分）：即使用户选了「自由支出」也保留着，切回来还在 */
+    /** 存下来的每日额度（分）：即使用户选了「自由支出」也保留着，切回来还在 */
     val budgetSavedCents: Long = 0,
+    /** 省钱计划周期：每日额度 / 月度总预算 */
+    val budgetPeriod: LedgerRepository.BudgetPeriod = LedgerRepository.BudgetPeriod.DAILY,
+    /** 存下来的月度总预算（分） */
+    val monthlyBudgetSavedCents: Long = 0,
+    /** 本月总预算进度摘要 */
+    val monthBudget: LedgerRepository.MonthBudgetSummary = LedgerRepository.MonthBudgetSummary(0, 0, 1),
     /** 底色枚举名；空串 = 默认半透明 */
     val themeBase: String = "",
+    /** 资产隐私掩码开关：true 时在资产页隐藏总资产和账户余额为 **** */
+    val balanceHidden: Boolean = false,
+    /** 用户自定义分类（`"一级"` 或 `"一级/二级"`） */
+    val customCategories: List<String> = emptyList(),
+    /** 用户标签库（不含 `#` 前缀） */
+    val userTags: List<String> = com.morchid.ecardledger.data.EntryTags.DEFAULT_TAGS,
+    /** 当前院校是否已实测 / 是否为用户自定义 */
+    val schoolVerified: Boolean = true,
+    val schoolCustom: Boolean = false,
+    /** 可选高校全集（内置 + 用户自定义） */
+    val availableSchools: List<SchoolProfile> = SchoolRegistry.all,
+    /** 校园卡最新状态摘要（冻结/挂失/待圈存余额） */
+    val cardStatus: LedgerRepository.CardStatusSummary = LedgerRepository.CardStatusSummary(),
+    /** 自定义院校连通性测试状态 */
+    val schoolProbeLoading: Boolean = false,
+    val schoolProbeResult: String? = null,
+    /** 导出 / 加密备份 / 恢复进行中 */
+    val backupBusy: Boolean = false,
+    /** 自定义账户的附加银行/尾号匹配规则（accountId → 规则文本） */
+    val accountMatchRules: Map<String, String> = emptyMap(),
 ) {
 
     /**
@@ -173,13 +240,22 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    /** token 失效弹小窗恢复成功后，是否紧接着自动重试刚才中断的同步 */
+    private var retrySyncAfterRestore = false
+    private var retryRestoreQuiet = false
+
+    /** 后台 IO 刷新节流与保序：合并高频触发的 refresh()，避免主线程 SQLite 卡顿与旧快照倒灌 */
+    private val refreshSeq = AtomicLong(0L)
+    private var appliedRefreshSeq = 0L
+    private var refreshJob: Job? = null
+
     init {
+        // 先恢复持久化的网页会话，再构造初始状态，避免冷启动瞬间误判 loggedIn
+        repo.restoreWebCredential()
         val saved = repo.savedCredentials()
-        // 这里**只放"身份与开关"这类初始值**；所有从仓库读出来的数据交给 refresh() 统一补齐。
-        //
-        // 为什么不在这里手写全量：以前这里是一份完整构造，每加一个新字段都要记得改两处，
-        // 漏过一次 —— 资产页的顶部轮换图在冷启动时永远是空的（真机验证时才发现）。
-        // 现在 refresh() 是唯一的填充点，不会再漏。
+        val profile = repo.schoolProfile()
+        // 冷启动第一帧只读极轻量的身份/开关/外观键值（避免首帧闪烁错误主题色或空轮换图）；
+        // 账目、账户聚合余额、今日收支、预算与诊断日志等较重 SQLite 查询统一由 refresh() 在 Dispatchers.IO 补齐。
         _state.value = UiState(
             // 网页登录没有密码可存，但 token 也算绑定成功 —— 否则「我的」页永远显示未绑定
             loggedIn = saved != null || repo.hasCampusCredential(),
@@ -191,20 +267,32 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             hasLocalAccount = repo.hasLocalAccount(),
             localUsername = repo.localUsername().orEmpty(),
             campusBindSkipped = repo.isCampusBindSkipped(),
-            schoolName = repo.schoolProfile().displayName,
+            schoolName = profile.displayName,
             schoolId = repo.schoolId,
-            webLoginUrl = repo.schoolProfile().casLoginUrl,
+            webLoginUrl = profile.casLoginUrl,
+            webServiceUrl = profile.ecardServiceUrl,
+            ecardHost = runCatching { URL(profile.ecardBaseUrl).host }.getOrDefault(""),
             permissionsOnboarded = repo.isPermissionsOnboarded(),
             batteryExempt = isBatteryExempt(),
             notifDiagnostics = repo.isNotificationDiagnosticsOn(),
+            heroImages = repo.heroImages(),
+            avatarRef = repo.avatarRef(),
+            themeAccent = repo.themeAccent(),
+            themeBase = repo.themeBase(),
+            balanceHidden = repo.isBalanceHidden(),
         )
-        // 记录、账户、余额、今日收支、轮换图、头像…… 全在这一步填上
-        repo.restoreWebCredential()
+        // 记录、账户、余额、今日收支、预算与诊断日志…… 全部在 Dispatchers.IO 异步填上
         refresh()
+        // 监听后台通知 / 无障碍静默记账的落库信号，消除切回本 App 瞬间的读写竞态
+        viewModelScope.launch {
+            AccessibilityState.ledgerVersion.drop(1).collect {
+                refresh()
+            }
+        }
         // 还没有本机账号、或还没解锁时不该自动同步 —— 用户还没真正进到 App 里。
         // 用 quiet 模式：失败只在内联位置提示，不弹对话框打断用户。
         // 网页登录拿到的 token 也算凭据：否则走这条路的人永远等不到启动自动同步
-        if (_state.value.hasLocalAccount && repo.hasCampusCredential() &&
+        if (_state.value.unlocked && repo.hasCampusCredential() &&
             LedgerRepository.shouldAutoSync(repo.lastSyncMillis(), System.currentTimeMillis())
         ) {
             syncNow(quiet = true)
@@ -270,17 +358,25 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
      * App 只拿最终结果。
      */
     fun acceptWebToken(token: String) {
-        _state.value = _state.value.copy(loading = true, error = null)
+        val shouldRetrySync = retrySyncAfterRestore
+        val retryQuiet = retryRestoreQuiet
+        retrySyncAfterRestore = false
+        _state.value = _state.value.copy(loading = true, error = null, restoringLogin = false)
         viewModelScope.launch {
             val card = withContext(Dispatchers.IO) { repo.acceptWebToken(token) }
-            // token 已经存下了：必须立刻刷新，否则「已绑定」和「自动退回」都不会发生
             refresh()
             if (card != null) {
-                refresh()
-                _state.value = _state.value.copy(
-                    loading = false,
-                    message = "校园卡已通过网页登录绑定（余额 ¥" + yuan(card.balanceCents) + "）",
-                )
+                if (shouldRetrySync) {
+                    _state.value = _state.value.copy(loading = false, card = card)
+                    // 刚拿到新 token，自动重试刚才中断的同步（最多重试一次，避免死循环）
+                    syncNow(quiet = retryQuiet, allowAutoRestore = false)
+                } else {
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        card = card,
+                        message = "校园卡已通过网页登录绑定（余额 ¥" + yuan(card.balanceCents) + "）",
+                    )
+                }
             } else {
                 _state.value = _state.value.copy(
                     loading = false,
@@ -302,12 +398,13 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(message = "已重置登录冷却，可以立即重试")
     }
 
-    /** 换一张验证码（重新取图即可，图片挂在会话上） */
     /** 用户主动关掉"恢复登录"的小窗 */
     fun dismissRestore() {
+        retrySyncAfterRestore = false
         _state.value = _state.value.copy(restoringLogin = false)
     }
 
+    /** 换一张验证码（重新取图即可，图片挂在会话上） */
     fun refreshCaptcha() {
         viewModelScope.launch {
             val image = withContext(Dispatchers.IO) { repo.fetchCaptchaImage() }
@@ -324,7 +421,11 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
      * @param quiet 自动同步用：失败只写 [UiState.syncError]（内联提示），不弹对话框；
      *              成功也不弹「新增 N 条」的提示。手动点「同步」时传 false。
      */
-    fun syncNow(quiet: Boolean = false) {
+    fun syncNow(
+        quiet: Boolean = false,
+        allowAutoRestore: Boolean = true,
+        daysBack: Int? = null,
+    ) {
         // 凭据有两条来源：本机存的账号密码，或者网页登录拿到的 token
         // （网页登录没有密码可存，但 token 在内存里就是有效凭据）
         if (!repo.hasCampusCredential()) {
@@ -335,18 +436,26 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val saved = repo.savedCredentials() ?: Pair("", "")
+        val targetDays = daysBack ?: LedgerRepository.recommendedSyncDays(
+            repo.lastSyncMillis(),
+            System.currentTimeMillis(),
+        )
         _state.value = _state.value.copy(
             loading = true, error = null, message = null, syncError = null,
         )
         viewModelScope.launch {
             try {
-                val outcome = repo.sync(saved.first, saved.second, manual = !quiet)
+                val outcome = repo.sync(
+                    saved.first,
+                    saved.second,
+                    daysBack = targetDays,
+                    manual = !quiet,
+                )
                 val throttleNotice = outcome.throttled
+                refresh()
                 _state.value = _state.value.copy(
                     loading = false,
                     card = outcome.card,
-                    entries = repo.allEntries(),
-                    lastSync = repo.lastSyncText(),
                     lastKnownBalanceCents = repo.lastKnownBalanceCents(),
                     // 手动点同步被限流 → 用「提示」弹窗说清等多久；
                     // 自动同步被限流 → 只做内联提示，不打断用户
@@ -356,8 +465,35 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                         else -> outcome.message
                     },
                     syncError = if (quiet) throttleNotice else null,
-                    syncBlockedReason = repo.throttleDescription(manual = true),
                 )
+            } catch (e: AuthException) {
+                val text = e.message ?: "登录态已失效，请重新登录"
+                // 手动同步遇到 token 失效（或仅靠网页登录且会话失效）时，
+                // 弹出内嵌网页小窗借 WebView 会话自动拿新 token 并重试同步
+                val canRestore = allowAutoRestore &&
+                    _state.value.unlocked &&
+                    _state.value.webServiceUrl.isNotBlank() &&
+                    (!quiet || repo.savedCredentials() == null)
+                if (canRestore) {
+                    retrySyncAfterRestore = true
+                    retryRestoreQuiet = quiet
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        loggedIn = repo.hasCampusCredential(),
+                        restoringLogin = true,
+                        error = null,
+                        syncError = null,
+                        syncBlockedReason = repo.throttleDescription(manual = true),
+                    )
+                } else {
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        loggedIn = repo.hasCampusCredential(),
+                        error = if (quiet) null else text,
+                        syncError = if (quiet) text else null,
+                        syncBlockedReason = repo.throttleDescription(manual = true),
+                    )
+                }
             } catch (e: Exception) {
                 val text = e.message ?: e.javaClass.simpleName
                 _state.value = _state.value.copy(
@@ -370,50 +506,353 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refresh() {
-        _state.value = _state.value.copy(
-            // 网页登录也算绑定：不在这里重算，绑定成功后要等重启才显示"已绑定"
-            loggedIn = repo.savedCredentials() != null || repo.hasCampusCredential(),
-            entries = repo.allEntries(),
+    private data class RefreshSnapshot(
+        val loggedIn: Boolean,
+        val entries: List<LedgerEntry>,
+        val lastSync: String?,
+        val accounts: List<Account>,
+        val notificationAccessGranted: Boolean,
+        val listenerConnected: Boolean,
+        val listenerLastConnectedAt: Long,
+        val syncBlockedReason: String?,
+        val schoolName: String,
+        val schoolId: String,
+        val schoolTimeZoneId: String,
+        val webLoginUrl: String,
+        val webServiceUrl: String,
+        val ecardHost: String,
+        val batteryExempt: Boolean,
+        val notifSenders: List<String>,
+        val notifChannels: List<String>,
+        val notifLog: List<NotificationLogEntry>,
+        val accessibilityEnabledInSystem: Boolean,
+        val accessibilityConnected: Boolean,
+        val accessibilityCaptureEnabled: Boolean,
+        val usageStatsGranted: Boolean,
+        val passwordlessEnrichEnabled: Boolean,
+        val accessibilityDiagnostics: Boolean,
+        val accessibilityLog: List<NotificationLogEntry>,
+        val accountBalances: Map<String, Long>,
+        val today: LedgerRepository.TodayTotals,
+        val heroImages: List<String>,
+        val avatarRef: String,
+        val todayEntries: List<LedgerEntry>,
+        val themeAccent: String,
+        val themeBase: String,
+        val balanceHidden: Boolean,
+        val budgetSavedCents: Long,
+        val budgetPeriod: LedgerRepository.BudgetPeriod,
+        val monthlyBudgetSavedCents: Long,
+        val monthBudget: LedgerRepository.MonthBudgetSummary,
+        val customCategories: List<String>,
+        val userTags: List<String>,
+        val schoolVerified: Boolean,
+        val schoolCustom: Boolean,
+        val availableSchools: List<SchoolProfile>,
+        val cardStatus: LedgerRepository.CardStatusSummary,
+        val accountMatchRules: Map<String, String>,
+    )
+
+    private fun loadRefreshSnapshot(): RefreshSnapshot {
+        val accounts = repo.accounts()
+        val entries = repo.allEntries()
+        val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
+        // 今日明细与今日合计严格共享同一份查询结果（排除待确认、内部转账及未启用账户）
+        val todayList = repo.todayEntries(enabledIds)
+        val todayTotals = repo.todayTotals(todayList)
+        val monthBudget = repo.monthBudgetSummary(enabledIds)
+        // 各账户余额走 SQL SUM 聚合，不受 entries 2000 条查询上限截断
+        val balances = accounts.associate { it.id to repo.currentBalanceCents(it) }
+        val profile = repo.schoolProfile()
+        return RefreshSnapshot(
+            loggedIn = repo.hasCampusCredential(),
+            entries = entries,
             lastSync = repo.lastSyncText(),
-            accounts = repo.accounts(),
+            accounts = accounts,
             notificationAccessGranted = hasNotificationAccess(),
             listenerConnected = com.morchid.ecardledger.notification.ListenerState.connected,
             listenerLastConnectedAt = repo.listenerLastConnectedAt(),
             syncBlockedReason = repo.throttleDescription(manual = true),
-            schoolName = repo.schoolProfile().displayName,
+            schoolName = profile.displayName,
             schoolId = repo.schoolId,
-            webLoginUrl = repo.schoolProfile().casLoginUrl,
+            schoolTimeZoneId = profile.timeZoneId,
+            webLoginUrl = profile.casLoginUrl,
+            webServiceUrl = profile.ecardServiceUrl,
+            ecardHost = runCatching { URL(profile.ecardBaseUrl).host }.getOrDefault(""),
             batteryExempt = isBatteryExempt(),
             notifSenders = repo.senders(),
             notifChannels = repo.channels(),
             notifLog = repo.notificationLog(),
-            accountBalances = balancesOf(repo.accounts()),
-            today = repo.todayTotals(),
+            accessibilityEnabledInSystem = hasAccessibilityAccess(),
+            accessibilityConnected = AccessibilityState.connected,
+            accessibilityCaptureEnabled = repo.isAccessibilityCaptureEnabled(),
+            usageStatsGranted = hasUsageStatsAccess(),
+            passwordlessEnrichEnabled = repo.isPasswordlessEnrichEnabled(),
+            accessibilityDiagnostics = repo.isAccessibilityDiagnosticsOn(),
+            accessibilityLog = repo.accessibilityLog(),
+            accountBalances = balances,
+            today = todayTotals,
             heroImages = repo.heroImages(),
             avatarRef = repo.avatarRef(),
-            todayEntries = entriesToday(),
+            todayEntries = todayList,
             themeAccent = repo.themeAccent(),
             themeBase = repo.themeBase(),
+            balanceHidden = repo.isBalanceHidden(),
             budgetSavedCents = repo.dailyBudgetCents(),
+            budgetPeriod = repo.budgetPeriod(),
+            monthlyBudgetSavedCents = repo.monthlyBudgetCents(),
+            monthBudget = monthBudget,
+            customCategories = repo.customCategories(),
+            userTags = repo.userTags(),
+            schoolVerified = profile.verified,
+            schoolCustom = profile.custom,
+            availableSchools = repo.allSchools(),
+            cardStatus = repo.lastCardStatus(),
+            accountMatchRules = repo.accountMatchRules(),
         )
     }
 
-    /** 今日流水（不含待确认与内部转账 —— 和资产页的今日收支口径一致） */
-    private fun entriesToday(): List<LedgerEntry> {
-        val start = repo.startOfTodayMillis()
-        return repo.allEntries()
-            .filter { it.epochMillis >= start && it.kind != LedgerRepository.KIND_NEEDS_REVIEW }
-            .sortedByDescending { it.epochMillis }
+    private fun applyRefreshSnapshot(seq: Long, snap: RefreshSnapshot) {
+        if (seq < appliedRefreshSeq) return
+        appliedRefreshSeq = seq
+        // 使用 StateFlow.update 仅合并数据库派生字段，绝不覆盖异步期间写入的 message / error / loading 等瞬态字段
+        _state.update { current ->
+            current.copy(
+                loggedIn = snap.loggedIn,
+                entries = snap.entries,
+                lastSync = snap.lastSync,
+                accounts = snap.accounts,
+                notificationAccessGranted = snap.notificationAccessGranted,
+                listenerConnected = snap.listenerConnected,
+                listenerLastConnectedAt = snap.listenerLastConnectedAt,
+                syncBlockedReason = snap.syncBlockedReason,
+                schoolName = snap.schoolName,
+                schoolId = snap.schoolId,
+                schoolTimeZoneId = snap.schoolTimeZoneId,
+                webLoginUrl = snap.webLoginUrl,
+                webServiceUrl = snap.webServiceUrl,
+                ecardHost = snap.ecardHost,
+                batteryExempt = snap.batteryExempt,
+                notifSenders = snap.notifSenders,
+                notifChannels = snap.notifChannels,
+                notifLog = snap.notifLog,
+                accessibilityEnabledInSystem = snap.accessibilityEnabledInSystem,
+                accessibilityConnected = snap.accessibilityConnected,
+                accessibilityCaptureEnabled = snap.accessibilityCaptureEnabled,
+                usageStatsGranted = snap.usageStatsGranted,
+                passwordlessEnrichEnabled = snap.passwordlessEnrichEnabled,
+                accessibilityDiagnostics = snap.accessibilityDiagnostics,
+                accessibilityLog = snap.accessibilityLog,
+                accountBalances = snap.accountBalances,
+                today = snap.today,
+                heroImages = snap.heroImages,
+                avatarRef = snap.avatarRef,
+                todayEntries = snap.todayEntries,
+                themeAccent = snap.themeAccent,
+                themeBase = snap.themeBase,
+                balanceHidden = snap.balanceHidden,
+                budgetSavedCents = snap.budgetSavedCents,
+                budgetPeriod = snap.budgetPeriod,
+                monthlyBudgetSavedCents = snap.monthlyBudgetSavedCents,
+                monthBudget = snap.monthBudget,
+                customCategories = snap.customCategories,
+                userTags = snap.userTags,
+                schoolVerified = snap.schoolVerified,
+                schoolCustom = snap.schoolCustom,
+                availableSchools = snap.availableSchools,
+                cardStatus = snap.cardStatus,
+                accountMatchRules = snap.accountMatchRules,
+            )
+        }
     }
 
-    /**
-     * 一次取全部记录算各账户当前余额 —— 避免每个账户各查一次库。
-     * 记录数不多（上限 2000），这样最省事也不会明显卡。
-     */
-    private fun balancesOf(accounts: List<Account>): Map<String, Long> {
-        val entries = repo.allEntries()
-        return accounts.associate { it.id to repo.currentBalanceCents(it, entries) }
+    /** 在后台 IO 线程刷新所有 SQLite 派生状态，切回 App 或高频编辑时不再阻塞主线程掉帧 */
+    fun refresh() {
+        val seq = refreshSeq.incrementAndGet()
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            val snap = withContext(Dispatchers.IO) { loadRefreshSnapshot() }
+            applyRefreshSnapshot(seq, snap)
+        }
+    }
+
+    private suspend fun refreshAndAwait(): RefreshSnapshot {
+        val seq = refreshSeq.incrementAndGet()
+        val snap = withContext(Dispatchers.IO) { loadRefreshSnapshot() }
+        applyRefreshSnapshot(seq, snap)
+        return snap
+    }
+
+    /** 补拉近 1 年校园卡历史流水（跳过默认增量窗口） */
+    fun syncFullCampusHistory() {
+        syncNow(quiet = false, allowAutoRestore = true, daysBack = 365)
+    }
+
+    /** 主动打开网页登录续签校园卡 token（不丢失已同步的历史记录） */
+    fun renewCampusWebLogin() {
+        if (_state.value.webServiceUrl.isBlank()) {
+            _state.value = _state.value.copy(error = "当前学校未配置网页登录地址")
+            return
+        }
+        retrySyncAfterRestore = true
+        retryRestoreQuiet = false
+        _state.value = _state.value.copy(restoringLogin = true, error = null, message = null)
+    }
+
+    fun saveCustomSchool(profile: SchoolProfile, selectAfterSave: Boolean = false): SchoolProfile? {
+        if (profile.displayName.isBlank()) {
+            _state.value = _state.value.copy(error = "请填写学校名称")
+            return null
+        }
+        if (SchoolRegistry.normalizeBaseUrl(profile.casBaseUrl).isEmpty()) {
+            _state.value = _state.value.copy(error = "统一身份认证域名格式不正确（示例：https://ca.xxx.edu.cn）")
+            return null
+        }
+        if (SchoolRegistry.normalizeBaseUrl(profile.ecardBaseUrl).isEmpty()) {
+            _state.value = _state.value.copy(error = "一卡通域名格式不正确（示例：https://ecard.xxx.edu.cn）")
+            return null
+        }
+        val saved = repo.saveCustomSchool(profile)
+        if (selectAfterSave) {
+            repo.schoolId = saved.id
+        }
+        refresh()
+        _state.value = _state.value.copy(
+            schoolProbeResult = null,
+            message = "已保存自定义院校「${saved.displayName}」",
+        )
+        return saved
+    }
+
+    fun deleteCustomSchool(id: String) {
+        if (repo.deleteCustomSchool(id)) {
+            refresh()
+            _state.value = _state.value.copy(message = "已删除该自定义院校")
+        }
+    }
+
+    fun importCustomSchoolJson(raw: String): SchoolProfile? {
+        val parsed = SchoolProfileCodec.decodeSingle(raw)
+        if (parsed == null) {
+            _state.value = _state.value.copy(error = "配置格式不正确，请粘贴由本 App 复制的完整学校配置文本")
+            return null
+        }
+        val saved = repo.saveCustomSchool(parsed)
+        refresh()
+        _state.value = _state.value.copy(message = "已导入自定义院校「${saved.displayName}」")
+        return saved
+    }
+
+    fun probeSchool(profile: SchoolProfile) {
+        if (SchoolRegistry.normalizeBaseUrl(profile.casBaseUrl).isEmpty()) {
+            _state.value = _state.value.copy(
+                schoolProbeLoading = false,
+                schoolProbeResult = "请先填写有效的统一身份认证域名（示例：https://ca.xxx.edu.cn）",
+            )
+            return
+        }
+        _state.value = _state.value.copy(schoolProbeLoading = true, schoolProbeResult = null)
+        viewModelScope.launch {
+            val result = repo.probeSchool(profile)
+            _state.value = _state.value.copy(
+                schoolProbeLoading = false,
+                schoolProbeResult = result.summary,
+            )
+        }
+    }
+
+    fun clearSchoolProbeResult() {
+        _state.value = _state.value.copy(schoolProbeLoading = false, schoolProbeResult = null)
+    }
+
+    // ---------------------------------------------------------------- 数据导出与加密备份/恢复
+
+    fun exportCsvToUri(uri: android.net.Uri) {
+        _state.value = _state.value.copy(backupBusy = true, error = null, message = null)
+        viewModelScope.launch {
+            try {
+                val count = withContext(Dispatchers.IO) {
+                    val (bytes, total) = repo.exportCsvBytes()
+                    val resolver = getApplication<Application>().contentResolver
+                    val out = resolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("无法写入目标文件")
+                    out.use { it.write(bytes) }
+                    total
+                }
+                _state.value = _state.value.copy(
+                    backupBusy = false,
+                    message = "已导出 $count 笔账目到 CSV（UTF-8 格式，Excel / WPS 可直接打开）",
+                )
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    backupBusy = false,
+                    error = "导出 CSV 失败：${e.message ?: "请检查存储空间或重新选择位置"}",
+                )
+            }
+        }
+    }
+
+    fun exportEncryptedBackupToUri(uri: android.net.Uri, password: String) {
+        BackupManager.validateBackupPassword(password)?.let { msg ->
+            _state.value = _state.value.copy(error = msg)
+            return
+        }
+        _state.value = _state.value.copy(backupBusy = true, error = null, message = null)
+        viewModelScope.launch {
+            try {
+                val count = withContext(Dispatchers.IO) {
+                    val (bytes, total) = repo.exportEncryptedBackup(password)
+                    val resolver = getApplication<Application>().contentResolver
+                    val out = resolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("无法写入备份文件")
+                    out.use { it.write(bytes) }
+                    total
+                }
+                _state.value = _state.value.copy(
+                    backupBusy = false,
+                    message = "已完成加密全量备份（共 $count 笔账目，已采用 AES-256-GCM 加密；不含登录密码和校园卡凭据）。请妥善保存文件和备份密码。",
+                )
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    backupBusy = false,
+                    error = "创建加密备份失败：${e.message ?: "请重试"}",
+                )
+            }
+        }
+    }
+
+    fun restoreEncryptedBackupFromUri(
+        uri: android.net.Uri,
+        password: String,
+        mode: BackupManager.RestoreMode = BackupManager.RestoreMode.MERGE,
+    ) {
+        if (password.isBlank()) {
+            _state.value = _state.value.copy(error = "请输入备份时设置的密码")
+            return
+        }
+        _state.value = _state.value.copy(backupBusy = true, error = null, message = null)
+        viewModelScope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    val resolver = getApplication<Application>().contentResolver
+                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw BackupManager.BackupException("无法读取所选备份文件")
+                    repo.restoreEncryptedBackup(bytes, password, mode)
+                }
+                refresh()
+                val modeLabel = if (mode == BackupManager.RestoreMode.REPLACE) "覆盖恢复" else "合并恢复"
+                val skipNote = if (summary.entriesSkipped > 0) "，跳过已存在 ${summary.entriesSkipped} 笔" else ""
+                _state.value = _state.value.copy(
+                    backupBusy = false,
+                    message = "${modeLabel}完成：恢复 ${summary.accountsRestored} 个账户、写入 ${summary.entriesInserted} 笔账目$skipNote。",
+                )
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    backupBusy = false,
+                    error = e.message ?: "恢复失败，请确认备份密码与文件是否正确",
+                )
+            }
+        }
     }
 
     /** 批量删除（一次性清掉一堆待确认的旧消息） */
@@ -506,12 +945,14 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
      * 传空或 0 表示取消计划。
      */
     fun setDailyBudget(yuanText: String) {
-        val yuan = yuanText.trim().toDoubleOrNull()
-        if (yuanText.isNotBlank() && (yuan == null || yuan < 0)) {
-            _state.value = _state.value.copy(error = "每日额度要填一个正数")
-            return
+        val cents = if (yuanText.isBlank()) {
+            0L
+        } else {
+            parseYuanToCents(yuanText, allowZero = true) ?: run {
+                _state.value = _state.value.copy(error = "每日额度要填一个有效的非负数字")
+                return
+            }
         }
-        val cents = if (yuan == null) 0L else Math.round(yuan * 100)
         repo.setDailyBudget(cents)
         refresh()
         _state.value = _state.value.copy(
@@ -530,18 +971,65 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /** 切换预算周期：每日省钱计划 / 月度总预算 */
+    fun setBudgetPeriod(period: LedgerRepository.BudgetPeriod) {
+        repo.setBudgetPeriod(period)
+        val saved = if (period == LedgerRepository.BudgetPeriod.MONTHLY) {
+            repo.monthlyBudgetCents()
+        } else {
+            repo.dailyBudgetCents()
+        }
+        if (saved > 0L) repo.setBudgetEnabled(true)
+        refresh()
+    }
+
+    /** 设置月度总预算 */
+    fun setMonthlyBudget(yuanText: String) {
+        val cents = if (yuanText.isBlank()) {
+            0L
+        } else {
+            parseYuanToCents(yuanText, allowZero = true) ?: run {
+                _state.value = _state.value.copy(error = "月度预算要填一个有效的非负数字")
+                return
+            }
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.setMonthlyBudget(cents) }
+            val summary = refreshAndAwait().monthBudget
+            _state.update {
+                it.copy(
+                    message = if (cents == 0L) {
+                        "已取消月度总预算。"
+                    } else {
+                        "月度总预算已设定：每月 ¥" + "%.2f".format(cents / 100.0) +
+                            "。本月已花 ¥" + "%.2f".format(summary.spentCents / 100.0) +
+                            "，剩余 ${summary.remainingDaysInMonth} 天日均可用 ¥" +
+                            "%.2f".format(summary.dailyAllowanceCents / 100.0) + "。"
+                    },
+                )
+            }
+        }
+    }
+
     /** 换底色（白/半透明/雾灰/深青） */
     fun setThemeBase(name: String) {
         repo.setThemeBase(name)
+        _state.update { it.copy(themeBase = name, message = "底色已切换") }
         refresh()
-        _state.value = _state.value.copy(message = "底色已切换")
+    }
+
+    /** 一键切换资产隐私掩码（隐藏/显示总资产与各账户余额） */
+    fun toggleBalanceHidden() {
+        val next = !_state.value.balanceHidden
+        repo.setBalanceHidden(next)
+        _state.update { it.copy(balanceHidden = next) }
     }
 
     /** 换主题色（持久化；界面由 MainActivity 按这个值重建主题） */
     fun setThemeAccent(name: String) {
         repo.setThemeAccent(name)
+        _state.update { it.copy(themeAccent = name, message = "主题色已切换") }
         refresh()
-        _state.value = _state.value.copy(message = "主题色已切换")
     }
 
     /** 把用户选的图加进顶部轮换；失败会给提示 */
@@ -551,41 +1039,63 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                 ImageStore.importFromUri(getApplication(), uri, "hero")
             }
             if (ref == null) {
-                _state.value = _state.value.copy(error = "这张图读不出来，换一张试试")
+                _state.update { it.copy(error = "这张图读不出来，换一张试试") }
                 return@launch
             }
-            repo.addHeroImage(ref)
+            withContext(Dispatchers.IO) { repo.addHeroImage(ref) }
             refresh()
-            _state.value = _state.value.copy(message = "已加入顶部轮换图")
+            _state.update { it.copy(message = "已加入顶部轮换图") }
         }
     }
 
     fun removeHeroImage(ref: String) {
-        repo.removeHeroImage(ref)
-        refresh()
-        _state.value = _state.value.copy(message = "已移除这张轮换图")
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repo.removeHeroImage(ref)
+                pruneOrphanImages()
+            }
+            refresh()
+            _state.update { it.copy(message = "已移除这张轮换图") }
+        }
     }
 
     fun resetHeroImages() {
-        repo.resetHeroImages()
-        refresh()
-        _state.value = _state.value.copy(message = "轮换图已恢复成预置的两张")
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repo.resetHeroImages()
+                pruneOrphanImages()
+            }
+            refresh()
+            _state.update { it.copy(message = "轮换图已恢复成预置的两张") }
+        }
     }
 
-    /** 上传头像 */
+    /** 上传头像（成功后自动清理已被替换的旧孤儿头像文件） */
     fun setAvatar(uri: android.net.Uri) {
         viewModelScope.launch {
             val ref = withContext(Dispatchers.IO) {
                 ImageStore.importFromUri(getApplication(), uri, "avatar")
             }
             if (ref == null) {
-                _state.value = _state.value.copy(error = "这张图读不出来，换一张试试")
+                _state.update { it.copy(error = "这张图读不出来，换一张试试") }
                 return@launch
             }
-            repo.setAvatar(ref)
+            withContext(Dispatchers.IO) {
+                repo.setAvatar(ref)
+                pruneOrphanImages()
+            }
             refresh()
-            _state.value = _state.value.copy(message = "头像已更新")
+            _state.update { it.copy(message = "头像已更新") }
         }
+    }
+
+    private fun pruneOrphanImages() {
+        val active = buildList {
+            addAll(repo.heroImages())
+            val avatar = repo.avatarRef()
+            if (avatar.isNotBlank()) add(avatar)
+        }
+        ImageStore.pruneOrphans(getApplication(), active)
     }
 
     fun clearNotificationLog() {
@@ -593,25 +1103,20 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
-    /** 诊断记录已复制到剪贴板（用户会把它贴出来排查） */
+    /** 诊断记录已复制到剪贴板 */
     fun notifyDiagnosticsCopied() {
         _state.value = _state.value.copy(
-            message = "诊断记录已复制。\n\n" +
-                "如果某条真实收支被显示成「已忽略」，把它贴给我，我照真实格式补规则。",
+            message = "诊断记录已复制到剪贴板。若发现真实支付通知被忽略，可按其标题加入上方的来源白名单。",
         )
     }
 
     // ---------------------------------------------------------------- 账单导入
-
-    /** 上次选的文件，输密码后要接着读它 */
-    private var pendingImportUri: android.net.Uri? = null
 
     /**
      * 导入账单。第一次调用可以不传密码；如果是加密 zip，会回到「等密码」状态，
      * 用户输完密码再调一次即可。
      */
     fun importBill(uri: android.net.Uri, password: String? = null) {
-        pendingImportUri = uri
         _state.value = _state.value.copy(
             importRunning = true,
             importNeedPassword = false,
@@ -688,13 +1193,16 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                 append("\n其中 ${summary.alreadyImported} 条之前已经导入过")
             }
             if (summary.duplicateOfNotification > 0) {
-                append("\n跳过 ${summary.duplicateOfNotification} 条：通知已经抓到过同一笔（同金额、同方向、时间相近）")
+                append("\n合并 ${summary.duplicateOfNotification} 条：实时自动记账已抓到过同一笔")
+                if (summary.enrichedExisting > 0) {
+                    append("（其中 ${summary.enrichedExisting} 条已用官方账单回填商户/商品/付款方式）")
+                }
             }
             if (summary.skippedRows > 0) {
                 append("\n忽略 ${summary.skippedRows} 行：不计收支、已关闭、或表尾汇总")
             }
             if (fromZipNote.isNotBlank()) append("\n\n来源：$fromZipNote")
-            append("\n\n提示：账单里的历史记录不会改变现在的余额 —— 你填的余额快照已经包含它们了。")
+            append("\n\n提示：导入的历史账单不会重复改变当前余额，余额仍以你最近一次校准后的流水为准。")
         }
         refresh()
         _state.value = _state.value.copy(
@@ -721,8 +1229,15 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(importMessage = null, importError = null)
     }
 
-    private companion object {
-        const val NEED_PASSWORD = "\u0000need-password"
+    companion object {
+        private const val NEED_PASSWORD = "\u0000need-password"
+        private val MAX_AMOUNT_YUAN = BigDecimal("100000000") // 1 亿元上限，防溢出
+
+        /**
+         * 严格将用户输入的元文本解析为分（使用 BigDecimal，避免 Double 的 NaN / Infinity 和浮点误差）。
+         */
+        internal fun parseYuanToCents(text: String, allowZero: Boolean = false): Long? =
+            AmountExpression.evalToCents(text, allowZero)
     }
 
     // ---------------------------------------------------------------- 本机账号
@@ -749,8 +1264,7 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                     unlocked = true,
                     hasLocalAccount = true,
                     localUsername = repo.localUsername().orEmpty(),
-                    message = "账号已创建。\n\n接下来可以绑定校园卡或微信来自动记账；" +
-                        "不绑定也可以，用「手动记一笔」先记着。",
+                    message = "账号已创建。接下来可按需开启自动记账权限或绑定账户，也可以直接手动记账。",
                 )
             }
         }
@@ -839,6 +1353,126 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         NotificationManagerCompat.getEnabledListenerPackages(app).contains(app.packageName)
     }.getOrDefault(false)
 
+    /** 系统无障碍服务里是否已勾选本 App 的支付页读取服务 */
+    fun hasAccessibilityAccess(): Boolean = runCatching {
+        val app = getApplication<Application>()
+        val enabled = Settings.Secure.getString(
+            app.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ).orEmpty()
+        val fullName = "${app.packageName}/${PaymentAccessibilityService::class.java.name}"
+        val shortName = "${app.packageName}/.accessibility.PaymentAccessibilityService"
+        enabled.split(':').any { entry ->
+            entry.equals(fullName, ignoreCase = true) ||
+                entry.equals(shortName, ignoreCase = true) ||
+                (entry.startsWith(app.packageName + "/") && entry.endsWith("PaymentAccessibilityService"))
+        }
+    }.getOrDefault(false)
+
+    fun setAccessibilityCaptureEnabled(on: Boolean) {
+        repo.setAccessibilityCaptureEnabled(on)
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (on) "已启用支付页无障碍静默读取" else "已暂停支付页无障碍读取（通知记账不受影响）",
+        )
+    }
+
+    /** 系统「使用情况访问权限」是否已授予（用于免密方案 3 方式 A 单点识别前台消费 App） */
+    fun hasUsageStatsAccess(): Boolean =
+        ForegroundAppResolver.hasUsageStatsAccess(getApplication())
+
+    fun setPasswordlessEnrichEnabled(on: Boolean) {
+        repo.setPasswordlessEnrichEnabled(on)
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (on) {
+                "已启用免密支付商户补全（银行/商户通知交叉 + 小程序标题 + 按需前台应用）"
+            } else {
+                "已关闭免密支付商户补全（常规通知与无障碍支付页读取不受影响）"
+            },
+        )
+    }
+
+    fun setAccessibilityDiagnostics(on: Boolean) {
+        repo.setAccessibilityDiagnostics(on)
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (on) {
+                "已打开无障碍页面诊断。仅记录微信/支付宝的支付相关页，绝不记录聊天内容。"
+            } else {
+                "已关闭无障碍页面诊断。"
+            },
+        )
+    }
+
+    fun clearAccessibilityLog() {
+        repo.clearAccessibilityLog()
+        refresh()
+    }
+
+    /**
+     * 模拟一次「微信收银台（带付款方式）→ 支付成功页（无付款方式）」的两阶段无障碍自检。
+     */
+    fun simulateAccessibilityFlow() {
+        if (!repo.isChannelEnabled(AccountType.WECHAT)) {
+            repo.enableChannelAccount(AccountType.WECHAT)
+        }
+        val now = System.currentTimeMillis()
+        val draftRes = PaymentScreenParser.parse(
+            packageName = "com.tencent.mm",
+            windowClassName = null,
+            rawTexts = listOf("瑞幸咖啡(自检)", "¥", "18.50", "付款方式", "招商银行储蓄卡(1234)", "确认支付"),
+        )
+        if (draftRes is ScreenParseResult.Draft) {
+            CheckoutDraftCache.put(
+                CheckoutDraft(
+                    channel = draftRes.channel,
+                    amountCents = draftRes.amountCents,
+                    merchant = draftRes.merchant,
+                    paymentMethod = draftRes.paymentMethod,
+                    capturedAtMillis = now,
+                ),
+            )
+        }
+        val confirmRes = PaymentScreenParser.parse(
+            packageName = "com.tencent.mm",
+            windowClassName = null,
+            rawTexts = listOf("支付成功", "瑞幸咖啡(自检)", "¥", "18.50", "完成"),
+        )
+        if (confirmRes !is ScreenParseResult.Confirmed) {
+            _state.value = _state.value.copy(error = "自检解析失败：未识别支付成功页")
+            return
+        }
+        val draft = CheckoutDraftCache.consumeMatching(confirmRes.channel, confirmRes.amountCents, now + 2_000L)
+        val method = confirmRes.paymentMethod.ifBlank { draft?.paymentMethod.orEmpty() }
+        val merchant = if (LedgerRepository.isGenericMerchant(confirmRes.merchant) && !draft?.merchant.isNullOrBlank()) {
+            draft!!.merchant
+        } else {
+            confirmRes.merchant
+        }
+        val outcome = repo.recordAccessibilityPayment(
+            channel = confirmRes.channel,
+            pageKind = confirmRes.pageKind,
+            amountCents = confirmRes.amountCents,
+            isIncome = confirmRes.isIncome,
+            merchant = merchant,
+            paymentMethod = method,
+            nowMillis = now + 2_000L,
+            rawSummary = confirmRes.rawSummary,
+        )
+        refresh()
+        _state.value = _state.value.copy(
+            message = when (outcome) {
+                LedgerRepository.AccessibilityRecordOutcome.INSERTED ->
+                    "无障碍自检成功：已静默记入「$merchant」¥18.50，备注「付款方式：$method」"
+                LedgerRepository.AccessibilityRecordOutcome.ENRICHED ->
+                    "无障碍自检成功：已与现有记录融合并补全备注「付款方式：$method」"
+                else ->
+                    "无障碍自检完成（状态：${outcome.name}），近 3 分钟内同金额记录已自动去重"
+            },
+        )
+    }
+
     /**
      * 本 App 是否已被允许忽略电池优化。
      * 不豁免的话，系统可能在后台把通知监听服务杀掉，导致漏记。
@@ -884,14 +1518,102 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 微信/支付宝余额是手动维护的（拿不到自动余额） */
     fun setAccountBalance(accountId: String, balanceYuanText: String) {
-        val yuan = balanceYuanText.trim().toDoubleOrNull()
-        if (yuan == null || yuan < 0) {
-            _state.value = _state.value.copy(error = "余额请填不小于 0 的数字")
+        val cents = parseYuanToCents(balanceYuanText, allowZero = true)
+        if (cents == null) {
+            _state.value = _state.value.copy(error = "余额请填不小于 0 的有效数字")
             return
         }
-        repo.setAccountBalance(accountId, Math.round(yuan * 100))
+        repo.setAccountBalance(accountId, cents)
         refresh()
         _state.value = _state.value.copy(message = "余额已更新")
+    }
+
+    /** 新增自定义账户（现金 / 银行卡 / 花呗等），可选附带「银行 + 尾号」匹配规则 */
+    fun addCustomAccount(
+        name: String,
+        initialBalanceYuanText: String = "0",
+        matchRule: String = "",
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) {
+            _state.value = _state.value.copy(error = "账户名称不能为空")
+            return
+        }
+        val cents = if (initialBalanceYuanText.isBlank()) {
+            0L
+        } else {
+            parseYuanToCents(initialBalanceYuanText, allowZero = true) ?: run {
+                _state.value = _state.value.copy(error = "初始余额请填不小于 0 的有效数字")
+                return
+            }
+        }
+        val created = repo.addCustomAccount(cleanName, cents, matchRule)
+        val desc = com.morchid.ecardledger.data.PaymentAccountMatcher.describeAccountMatch(
+            created.name,
+            matchRule,
+        )
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (desc != null) {
+                "已新增账户「${created.name}」（微信/支付宝识别到「$desc」时将自动归入此账户）"
+            } else {
+                "已新增账户「${created.name}」"
+            },
+        )
+    }
+
+    fun setAccountMatchRule(accountId: String, rule: String) {
+        if (!repo.setAccountMatchRule(accountId, rule)) return
+        val acc = repo.account(accountId)
+        val desc = acc?.let {
+            com.morchid.ecardledger.data.PaymentAccountMatcher.describeAccountMatch(it.name, rule)
+        }
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (desc != null) {
+                "已更新匹配规则：微信/支付宝识别到「$desc」时自动归入「${acc.name}」"
+            } else {
+                "已清除附加匹配规则"
+            },
+        )
+    }
+
+    fun rerouteHistoryByPaymentMethod() {
+        val moved = repo.rerouteHistoryByPaymentMethod()
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (moved > 0) {
+                "已按付款方式将 $moved 笔历史账目归入对应银行卡/自定义账户"
+            } else {
+                "没有发现需要重新归类的历史账目（已匹配或未包含可识别的银行/尾号）"
+            },
+        )
+    }
+
+    fun renameCustomAccount(accountId: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) {
+            _state.value = _state.value.copy(error = "账户名称不能为空")
+            return
+        }
+        if (repo.renameCustomAccount(accountId, clean)) {
+            refresh()
+            _state.value = _state.value.copy(message = "账户已改名为「$clean」")
+        }
+    }
+
+    fun setCustomAccountEnabled(accountId: String, enabled: Boolean) {
+        repo.setCustomAccountEnabled(accountId, enabled)
+        refresh()
+    }
+
+    fun deleteCustomAccount(accountId: String) {
+        if (repo.deleteCustomAccount(accountId)) {
+            refresh()
+            _state.value = _state.value.copy(message = "已删除该自定义账户")
+        } else {
+            _state.value = _state.value.copy(error = "该账户下已有流水记录，无法直接删除；可以先关闭停用开关。")
+        }
     }
 
     // ---------------------------------------------------------------- 内部转账
@@ -933,8 +1655,7 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             // 与支付无关——自检时要把这件事说清楚，不然用户以为「怎么没反应」
             NotificationParse.Ignore -> {
                 _state.value = _state.value.copy(
-                    message = "这条通知与支付无关，会被直接忽略、不记账。\n\n" +
-                        "（聊天消息里有「50 元」这类内容也不会被记成账 —— 这是刻意的）",
+                    message = "这条通知与支付无关，已自动忽略（普通聊天中提到金额不会误记账）。",
                 )
             }
 
@@ -1012,9 +1733,58 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setCategory(orderId: String, category: String) {
-        repo.updateCategory(orderId, category)
+    fun setCategory(orderId: String, category: String, applyToHistory: Boolean = false) {
+        val count = repo.updateCategory(orderId, category, applyToHistory)
         refresh()
+        if (applyToHistory && count > 1) {
+            _state.value = _state.value.copy(message = "已记住分类规则，并同步归类 $count 条历史同名流水")
+        }
+    }
+
+    /** 给单条账目设置多标签（同时把新出现的标签加入用户标签库） */
+    fun setEntryTags(orderId: String, tags: List<String>) {
+        tags.forEach { repo.addUserTag(it) }
+        repo.updateTags(orderId, tags)
+        refresh()
+    }
+
+    /** 新增自定义分类（支持只填一级，或填一级 + 二级） */
+    fun addCustomCategory(topCategory: String, subCategory: String = "") {
+        val full = com.morchid.ecardledger.data.AutoCategory.normalizeCustom(topCategory, subCategory)
+        if (full.isEmpty()) {
+            _state.value = _state.value.copy(error = "分类名不能为空")
+            return
+        }
+        val added = repo.addCustomCategory(topCategory, subCategory)
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (added) "已添加自定义分类「$full」" else "分类「$full」已存在",
+        )
+    }
+
+    fun removeCustomCategory(fullCategory: String) {
+        repo.removeCustomCategory(fullCategory)
+        refresh()
+        _state.value = _state.value.copy(message = "已移除自定义分类「$fullCategory」")
+    }
+
+    fun addUserTag(tag: String) {
+        val clean = com.morchid.ecardledger.data.EntryTags.normalize(tag)
+        if (clean.isEmpty()) {
+            _state.value = _state.value.copy(error = "标签名不能为空")
+            return
+        }
+        val added = repo.addUserTag(clean)
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (added) "已添加标签 #$clean" else "标签 #$clean 已存在",
+        )
+    }
+
+    fun removeUserTag(tag: String) {
+        repo.removeUserTag(tag)
+        refresh()
+        _state.value = _state.value.copy(message = "已移除标签 #$tag（历史账目上的标签保留）")
     }
 
     /**
@@ -1023,15 +1793,62 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
      * 账单/通知里的名字经常没法看（「商户消费」「微信支付转账」「POS消费」），
      * 改成自己认得的说法（「三食堂」「充饭卡」）是刚需。
      */
-    fun renameEntry(orderId: String, newName: String) {
+    fun renameEntry(orderId: String, newName: String, applyToHistory: Boolean = false) {
         val name = newName.trim()
         if (name.isEmpty()) {
             _state.value = _state.value.copy(error = "名称不能为空")
             return
         }
-        repo.updateMerchant(orderId, name)
+        val count = repo.updateMerchant(orderId, name, applyToHistory)
         refresh()
-        _state.value = _state.value.copy(message = "已改名为「$name」")
+        _state.value = _state.value.copy(
+            message = if (applyToHistory && count > 1) {
+                "已改名为「$name」，并同步更新 $count 条历史同名流水"
+            } else {
+                "已改名为「$name」"
+            },
+        )
+    }
+
+    /** 全字段编辑一笔账目（金额支持四则算式、收支方向、名称、分类、备注、归属账户、时间与可选标签） */
+    fun updateEntry(
+        orderId: String,
+        amountYuanText: String,
+        isIncome: Boolean,
+        merchant: String,
+        category: String,
+        note: String,
+        accountId: String,
+        epochMillis: Long,
+        applyToHistory: Boolean = false,
+        tags: List<String>? = null,
+    ) {
+        val cents = parseYuanToCents(amountYuanText, allowZero = false)
+        if (cents == null || cents <= 0L) {
+            _state.value = _state.value.copy(error = "金额要填大于 0 的有效数字或算式")
+            return
+        }
+        tags?.forEach { repo.addUserTag(it) }
+        val count = repo.updateEntry(
+            orderId = orderId,
+            amountCents = cents,
+            isIncome = isIncome,
+            merchant = merchant.trim(),
+            category = category.ifBlank { "其他" },
+            note = note.trim(),
+            accountId = accountId,
+            epochMillis = epochMillis,
+            applyToHistory = applyToHistory,
+            tags = tags,
+        )
+        refresh()
+        _state.value = _state.value.copy(
+            message = if (applyToHistory && count > 1) {
+                "账目已更新，并同步应用到 $count 条历史同名流水"
+            } else {
+                "账目详情已更新"
+            },
+        )
     }
 
     /**
@@ -1046,14 +1863,14 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         isIncome: Boolean,
         category: String,
     ) {
-        val yuan = amountYuanText.trim().toDoubleOrNull()
-        if (yuan == null || yuan <= 0) {
-            _state.value = _state.value.copy(error = "金额要填正数")
+        val cents = parseYuanToCents(amountYuanText, allowZero = false)
+        if (cents == null || cents <= 0L) {
+            _state.value = _state.value.copy(error = "金额要填大于 0 的有效数字")
             return
         }
         repo.confirmEntry(
             orderId = orderId,
-            amountCents = Math.round(yuan * 100),
+            amountCents = cents,
             isIncome = isIncome,
             category = category,
         )
@@ -1068,24 +1885,59 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         category: String,
         note: String,
         accountId: String? = null,
+        epochMillis: Long = System.currentTimeMillis(),
+        tags: List<String> = emptyList(),
     ) {
-        val yuan = amountYuanText.toDoubleOrNull()
-        if (yuan == null || yuan <= 0) {
-            _state.value = _state.value.copy(error = "金额要填正数")
+        val cents = parseYuanToCents(amountYuanText, allowZero = false)
+        if (cents == null || cents <= 0L) {
+            _state.value = _state.value.copy(error = "金额要填大于 0 的有效数字或算式")
             return
         }
+        tags.forEach { repo.addUserTag(it) }
         // accountId 为空时用仓库默认（校园卡账户）
         val target = accountId ?: repo.campusAccountId()
         repo.addManualEntry(
-            amountCents = Math.round(yuan * 100),
+            amountCents = cents,
             isIncome = isIncome,
             merchant = merchant.trim(),
             category = category,
             note = note.trim(),
+            epochMillis = epochMillis,
             accountId = target,
+            tags = tags,
         )
         val accountName = repo.account(target)?.name ?: "账户"
         _state.value = _state.value.copy(message = "已记一笔（$accountName）")
+        refresh()
+    }
+
+    /** 手动记一笔内部转账（一次生成转出 + 转入配对两条，不计入收支） */
+    fun addManualTransfer(
+        fromAccountId: String,
+        toAccountId: String,
+        amountYuanText: String,
+        note: String = "",
+        epochMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (fromAccountId == toAccountId) {
+            _state.value = _state.value.copy(error = "转出账户和转入账户不能相同")
+            return
+        }
+        val cents = parseYuanToCents(amountYuanText, allowZero = false)
+        if (cents == null || cents <= 0L) {
+            _state.value = _state.value.copy(error = "金额要填大于 0 的有效数字或算式")
+            return
+        }
+        repo.addManualTransfer(
+            fromAccountId = fromAccountId,
+            toAccountId = toAccountId,
+            amountCents = cents,
+            note = note,
+            epochMillis = epochMillis,
+        )
+        val fromName = repo.account(fromAccountId)?.name ?: "账户"
+        val toName = repo.account(toAccountId)?.name ?: "账户"
+        _state.value = _state.value.copy(message = "已记内部转账：$fromName → $toName ¥${"%.2f".format(cents / 100.0)}")
         refresh()
     }
 
