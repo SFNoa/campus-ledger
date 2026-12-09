@@ -73,7 +73,7 @@ $env:CSU_PASS = '密码'
 | 安装 + 启动 | ✅ `adb install` 成功，MainActivity 启动，`AndroidRuntime` 无崩溃 |
 | 登录（在真机 Android 上跑 AES + CAS） | ✅ 界面填学号密码 → 登录并同步成功 |
 | 首次同步 | ✅ 提示「抓取 2025-09-28 ~ 2026-09-28，服务端共 56 条，新增 56 条」 |
-| 卡余额 | ✅ ¥137.04，本科生卡 · 吕*远 |
+| 卡余额 | ✅ ¥137.04，本科生卡 · 测试同学 |
 | SQLite 落盘 | ✅ 重装/重启后仍是「共 56 条」，列表完整 |
 | **Android Keystore** | ✅ 重启后**直接进主页、不再要求登录** → 凭据确实被加密保存并成功解开 |
 | 统计页三张图 | ✅ 柱状图（每日支出）；**环形图**（分类占比：餐饮 202.70 + 其他 10.50 + 洗浴 9.76 = **222.96**，与支出总额吻合）；**折线图**（余额趋势，本月区间 ¥6.17 ~ ¥210.98）—— 全部正常绘制 |
@@ -146,7 +146,7 @@ $env:CSU_PASS = '密码'
 | 4 | `POST /authserver/login?service=…` | **必须带 `service`**；`password` = 密文；`passwordText` 要当 disabled 不提交 |
 | 5 | 回调链 | `302 → ecard/berserker-auth/cas/login/wisedu → 302 → /plat-pc/?synjones-auth=<JWT>` |
 | 6 | 业务请求头 | `synjones-auth: bearer <token>` 和 `authorization: bearer <token>`，`referer: https://ecard.csu.edu.cn/plat-pc/` |
-| 7 | `GET /berserker-app/ykt/tsm/queryCard?scene=recharge&synAccessSource=pc` | `data.card[0].db_balance` 是余额（**单位：分**）；注意 `sno` / `name` 是**服务端脱敏**的（形如 `8********7`、`吕*远`），不能拿去和登录账号做全等比较 |
+| 7 | `GET /berserker-app/ykt/tsm/queryCard?scene=recharge&synAccessSource=pc` | `data.card[0].db_balance` 是余额（**单位：分**）；注意 `sno` / `name` 是**服务端脱敏**的（形如 `8********7`、`张*`），不能拿去和登录账号做全等比较 |
 | 8 | `GET /berserker-search/search/personal/turnover?timeFrom=YYYY-MM-DD&timeTo=YYYY-MM-DD&size=100&current=1&synAccessSource=pc` | 缺 `synAccessSource` 返回 **405** |
 
 ### 流水字段（实测）
