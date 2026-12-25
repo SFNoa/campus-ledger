@@ -17,7 +17,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.morchid.ecardledger.data.Account
 import com.morchid.ecardledger.data.AutoCategory
+import com.morchid.ecardledger.data.GeminiAssistant
+import com.morchid.ecardledger.data.GeminiClient
 import com.morchid.ecardledger.data.LedgerEntry
 import com.morchid.ecardledger.data.LedgerRepository
 import com.morchid.ecardledger.data.school.SchoolTime
@@ -301,6 +309,16 @@ fun StatsScreen(
     showHero: Boolean = false,
     accounts: List<Account> = emptyList(),
     accountBalances: Map<String, Long> = emptyMap(),
+    geminiConfigured: Boolean = false,
+    geminiModel: String = GeminiClient.DEFAULT_MODEL,
+    aiInsightLoading: Boolean = false,
+    aiInsightPeriodKey: String = "",
+    aiInsight: GeminiAssistant.SpendingInsight? = null,
+    aiInsightError: String? = null,
+    onGenerateAiInsight: ((periodKey: String, isMonthly: Boolean, periodEntries: List<LedgerEntry>) -> Unit)? = null,
+    onOpenAiConfig: (() -> Unit)? = null,
+    onOpenRangeAnalysis: (() -> Unit)? = null,
+    onCopiedInsight: (() -> Unit)? = null,
 ) {
     if (entries.isEmpty()) {
         Column(modifier) {
@@ -1139,6 +1157,154 @@ fun StatsScreen(
                 }
             }
 
+            if (onGenerateAiInsight != null || aiInsight != null || aiInsightError != null) {
+                Spacer(Modifier.height(14.dp))
+                val matchingInsight = if (aiInsightPeriodKey.isBlank() || aiInsightPeriodKey == selectedPeriodKey) {
+                    aiInsight
+                } else {
+                    null
+                }
+                val matchingError = if (aiInsightPeriodKey.isBlank() || aiInsightPeriodKey == selectedPeriodKey) {
+                    aiInsightError
+                } else {
+                    null
+                }
+                val clipboard = LocalClipboardManager.current
+                AkPanel(tag = "AI INSIGHT", accent = Ak.accent) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatsHeader("AI 消费洞察", "AI INSIGHT")
+                        if (onOpenRangeAnalysis != null) {
+                            TextButton(onClick = onOpenRangeAnalysis) {
+                                Text("自定义时段 ›", color = Ak.accent, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "仅发送本期脱敏分类/商户汇总数据（不含原始通知、卡号与密码），支持 Gemini 及 DeepSeek/千问/OpenAI 等兼容模型。",
+                        color = Ak.TextDim,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    if (!geminiConfigured && matchingInsight == null) {
+                        Text(
+                            "尚未配置大模型 API Key，当前保持 100% 纯离线统计。",
+                            color = Ak.TextFaint,
+                            fontSize = 12.sp,
+                        )
+                        if (onOpenAiConfig != null) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = onOpenAiConfig) {
+                                Text("去「我的」配置大模型 AI")
+                            }
+                        }
+                    } else if (onGenerateAiInsight != null) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "当前模型：$geminiModel",
+                                color = Ak.TextFaint,
+                                fontSize = 11.sp,
+                            )
+                            Button(
+                                onClick = {
+                                    onGenerateAiInsight(
+                                        selectedPeriodKey,
+                                        mode == StatsMode.MONTHLY,
+                                        periodEntries,
+                                    )
+                                },
+                                enabled = !aiInsightLoading && statEntries.isNotEmpty(),
+                            ) {
+                                if (aiInsightLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Ak.onAccent,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("分析中…")
+                                } else {
+                                    Text(if (matchingInsight != null) "重新生成洞察" else "生成本期 AI 洞察")
+                                }
+                            }
+                        }
+                    }
+
+                    matchingError?.let { err ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(err, color = Ak.Expense, fontSize = 12.sp)
+                    }
+
+                    matchingInsight?.let { insight ->
+                        Spacer(Modifier.height(10.dp))
+                        AkLine()
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                insight.headline,
+                                color = Ak.Text,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(formatInsightForCopy(selectedPeriodKey, insight)))
+                                    onCopiedInsight?.invoke()
+                                },
+                            ) {
+                                Text("复制报告", color = Ak.accent, fontSize = 11.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            insight.summary,
+                            color = Ak.TextDim,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        )
+                        if (insight.highlights.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("消费特点", color = Ak.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            insight.highlights.forEach { item ->
+                                Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
+                            }
+                        }
+                        if (insight.warnings.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text("留意提醒", color = Ak.Warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            insight.warnings.forEach { item ->
+                                Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
+                            }
+                        }
+                        if (insight.suggestions.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text("优化建议", color = Ak.Income, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            insight.suggestions.forEach { item ->
+                                Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(28.dp))
         }
     }
@@ -1176,3 +1342,24 @@ private fun SummaryItem(label: String, cents: Long, color: Color) {
 
 private fun fmtYuan(cents: Long): String =
     String.format(Locale.CHINA, "%.2f", cents / 100.0)
+
+internal fun formatInsightForCopy(
+    periodLabel: String,
+    insight: GeminiAssistant.SpendingInsight,
+): String = buildString {
+    if (periodLabel.isNotBlank()) appendLine("【AI 消费分析 · $periodLabel】")
+    appendLine(insight.headline)
+    appendLine(insight.summary)
+    if (insight.highlights.isNotEmpty()) {
+        appendLine("\n消费特点：")
+        insight.highlights.forEach { appendLine("- $it") }
+    }
+    if (insight.warnings.isNotEmpty()) {
+        appendLine("\n留意提醒：")
+        insight.warnings.forEach { appendLine("- $it") }
+    }
+    if (insight.suggestions.isNotEmpty()) {
+        appendLine("\n实用建议：")
+        insight.suggestions.forEach { appendLine("- $it") }
+    }
+}.trim()

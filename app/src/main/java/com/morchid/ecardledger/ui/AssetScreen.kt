@@ -50,12 +50,16 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -130,22 +134,26 @@ fun AssetScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val screenHeightPx = with(density) { maxHeight.toPx() }
-        // 全面屏：内容画到屏幕边缘，所以置顶栏要停在状态栏**下面**
+        // 全面屏：顶部头图顶到状态栏边缘，总资产静止时紧接在头图羽化下沿（消除中间空隙），
+        // 下滑滚动时随列表上移并在状态栏下方稳稳钉住
         val statusBarDp = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+        val statusBarPx = with(density) { statusBarDp.toPx() }
         val startY = screenHeightPx / 2f - with(density) { TOTAL_BLOCK_HEIGHT.toPx() / 2f }
-        val endY = with(density) { (statusBarDp + HERO_HEIGHT + 6.dp).toPx() }
+        val endY = with(density) { (HERO_HEIGHT - 8.dp).toPx() }
         // 列表的滚动位置：总资产要跟着它"折叠"到顶
         val scrollState = rememberScrollState()
 
-        // 入场动画结束后，总资产随滚动上移，**到顶就钉住不再动** ——
-        // 真机反馈「下滑后总资产跟着一起下滑」：之前它固定在风景图下方那个高度，
-        // 图滚走之后它就悬在屏幕中间，内容从下面过去，看着就像它在动。
-        val dockedY = (endY - scrollState.value).coerceAtLeast(0f)
+        val dockedY = (endY - scrollState.value).coerceAtLeast(statusBarPx)
         val overlayY = if (moveProgress < 1f) {
             startY + (endY - startY) * moveProgress
         } else {
             dockedY
         }
+        // 总资产随头图一起上滑期间下面紧贴的 Spacer 与它 1:1 同步移动，完全不需要白底遮罩；
+        // 只有在它真正即将触顶钉住（距状态栏 <= 28dp，下方卡片即将滑入其背后）时，才平滑渐显统一柔边磨砂底
+        val distToPin = (endY - scrollState.value) - statusBarPx
+        val pinFadePx = with(density) { 28.dp.toPx() }.coerceAtLeast(1f)
+        val pinFade = (1f - (distToPin / pinFadePx)).coerceIn(0f, 1f)
 
         Column(
             Modifier
@@ -158,8 +166,8 @@ fun AssetScreen(
                 HeroBanner(refs = state.heroImages)
             }
 
-            // 给置顶的总资产预留位置（动画结束后它停在这里，正好在风景图下面）
-            Spacer(Modifier.height(statusBarDp + TOTAL_BLOCK_HEIGHT + 12.dp))
+            // 给置顶的总资产预留精确高度（紧接在头图羽化区下方，不留割裂空白带）
+            Spacer(Modifier.height(TOTAL_BLOCK_HEIGHT + 4.dp))
 
             Column(Modifier.padding(horizontal = 12.dp)) {
                 // ------------------------------------------ 今日收支（擦除入场）
@@ -201,13 +209,32 @@ fun AssetScreen(
             }
         }
 
+        // 仅在真正钉顶时绘制一整块「状态栏 + 总资产」连续羽化磨砂背板，无拼接缝隙、无生硬下边切割
+        val pinnedScrimAlpha = pinFade * ((moveProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+        if (pinnedScrimAlpha > 0.01f) {
+            val baseColor = Ak.Bg.copy(alpha = 0.90f * pinnedScrimAlpha)
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusBarDp + TOTAL_BLOCK_HEIGHT + 12.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to baseColor,
+                            0.84f to baseColor,
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
         // ---------------------------------------------- 总资产：**固定不动的置顶栏**
         TotalOverlay(
             state = state,
             offsetY = overlayY,
             lineProgress = moveProgress,
             revealProgress = totalReveal,
-            barAlpha = ((moveProgress - 0.45f) / 0.55f).coerceIn(0f, 1f),
+            barAlpha = 0f,
             onToggleBalanceHidden = actions.onToggleBalanceHidden,
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -294,7 +321,11 @@ private fun TotalOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AkSlashes(count = 3)
+            if (Ak.isBrandStyle) {
+                BrandEmblem(style = Ak.visualStyle, size = 13.dp)
+            } else {
+                AkSlashes(count = 3)
+            }
             Spacer(Modifier.width(8.dp))
             Text(
                 "总资产",
@@ -334,18 +365,18 @@ private fun TotalOverlay(
             color = Ak.Text,
         )
         Spacer(Modifier.height(10.dp))
-        // 拉满的黄线：给"载入完成"一个明确的收尾
+        // 拉满的主题色细线：AI 品牌模式下自动呈现对应品牌渐变光带
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(2.dp)
+                .height(if (Ak.isBrandStyle) 2.5.dp else 2.dp)
                 .background(Ak.Line),
         ) {
             Box(
                 Modifier
                     .fillMaxWidth(lineProgress)
-                    .height(2.dp)
-                    .background(Ak.accent),
+                    .height(if (Ak.isBrandStyle) 2.5.dp else 2.dp)
+                    .background(Ak.accentBrush),
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -918,39 +949,44 @@ internal fun HeroBanner(
             .fillMaxWidth()
             .height(height),
     ) {
+        // 用 Alpha 羽化遮罩（DstIn）把头图下沿自然溶入透明，直接露出背后连续的极光/网格背景，
+        // 避免原来用纯色 Ak.Bg 盖底导致极光背景下出现一条生硬白边
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Black,
+                            0.52f to Color.Black,
+                            1.0f to Color.Transparent,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
             userScrollEnabled = pages.size > 1,
         ) { page ->
             HeroImage(ref = pages[page])
         }
-        // 底部压暗，保证上面的文字能看清
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.45f to Color.Transparent,
-                        1f to Ak.Bg,
-                    ),
-                ),
-        )
 
-        // 页码指示：短横线
+        // 页码指示：AI 品牌风下使用圆角胶囊 + 品牌渐变，方舟风保持锐利短横线
         Row(
             Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = 16.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            val pillShape = if (Ak.isBrandStyle) RoundedCornerShape(99.dp) else RoundedCornerShape(0.dp)
             pages.indices.forEach { i ->
+                val active = i == pagerState.currentPage
                 Box(
                     Modifier
-                        .size(width = if (i == pagerState.currentPage) 18.dp else 8.dp, height = 2.dp)
-                        .background(
-                            if (i == pagerState.currentPage) Ak.accent else Ak.LineStrong,
-                        ),
+                        .size(width = if (active) 18.dp else 8.dp, height = if (Ak.isBrandStyle) 3.dp else 2.dp)
+                        .clip(pillShape)
+                        .background(if (active) Ak.accentBrush else androidx.compose.ui.graphics.SolidColor(Ak.LineStrong)),
                 )
             }
         }
@@ -978,9 +1014,13 @@ internal fun HeroBanner(
     }
 }
 
-/** 单张风景图；引用可能是预置 asset，也可能是用户传进来的文件 */
+/** 单张风景图；引用可能是内置品牌矢量图、预置 asset，或用户传进来的文件 */
 @Composable
 private fun HeroImage(ref: String) {
+    if (isBrandHeroRef(ref)) {
+        BrandHeroArt(ref, Modifier.fillMaxSize())
+        return
+    }
     val context = LocalContext.current
     // 只按屏幕实际宽度解码：原来固定 900px，等于白解一倍像素、白占一倍显存（滑动掉帧的元凶之一）
     val targetPx = heroTargetWidthPx()

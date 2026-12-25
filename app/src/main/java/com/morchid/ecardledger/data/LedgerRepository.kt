@@ -1863,6 +1863,16 @@ class LedgerRepository(context: Context) {
         db.putMeta(KEY_HERO_IMAGES, "")
     }
 
+    /** 切换为内置的 Gemini 极光星云顶图 */
+    fun setGeminiHeroImage() {
+        db.putMeta(KEY_HERO_IMAGES, GEMINI_HERO_IMAGE)
+    }
+
+    /** 切换为指定单张内置品牌矢量头图 */
+    fun setSingleHeroImage(ref: String) {
+        db.putMeta(KEY_HERO_IMAGES, ref.trim())
+    }
+
     // ---------------------------------------------------------------- 头像
 
     /** 头像引用：`file:绝对路径`；空串表示没设 */
@@ -3077,6 +3087,66 @@ class LedgerRepository(context: Context) {
     private fun parseTime(text: String, format: SimpleDateFormat): Long =
         runCatching { format.parse(text)?.time ?: 0L }.getOrDefault(0L)
 
+    // ---------------------------------------------------------------- 多模型 AI 助手配置（按服务商隔离 BYOK）
+
+    fun hasGeminiApiKey(providerId: String = geminiProviderId()): Boolean =
+        credentials.hasAiApiKey(providerId)
+
+    fun loadGeminiApiKey(providerId: String = geminiProviderId()): String? =
+        credentials.loadAiApiKey(providerId)
+
+    fun maskedGeminiApiKey(providerId: String = geminiProviderId()): String =
+        GeminiClient.maskApiKey(credentials.loadAiApiKey(providerId))
+
+    fun saveGeminiApiKey(apiKey: String, providerId: String = geminiProviderId()): Boolean =
+        credentials.saveAiApiKey(providerId, apiKey)
+
+    fun clearGeminiApiKey(providerId: String = geminiProviderId()) {
+        credentials.clearAiApiKey(providerId)
+    }
+
+    fun configuredAiProviders(): Set<String> =
+        credentials.configuredAiProviders(GeminiClient.PROVIDER_PRESETS.map { it.id })
+
+    fun geminiProviderId(): String =
+        db.getMeta(KEY_GEMINI_PROVIDER_ID)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: GeminiClient.DEFAULT_PROVIDER_ID
+
+    fun setGeminiProviderId(providerId: String) {
+        val clean = providerId.trim().ifEmpty { GeminiClient.DEFAULT_PROVIDER_ID }
+        db.putMeta(KEY_GEMINI_PROVIDER_ID, clean)
+    }
+
+    fun geminiProtocol(): GeminiClient.ApiProtocol =
+        GeminiClient.ApiProtocol.byName(db.getMeta(KEY_GEMINI_PROTOCOL))
+
+    fun setGeminiProtocol(protocol: GeminiClient.ApiProtocol) {
+        db.putMeta(KEY_GEMINI_PROTOCOL, protocol.name)
+    }
+
+    fun geminiModel(): String =
+        db.getMeta(KEY_GEMINI_MODEL)?.trim()?.takeIf { it.isNotEmpty() } ?: GeminiClient.DEFAULT_MODEL
+
+    fun setGeminiModel(model: String) {
+        val clean = model.trim().ifEmpty { GeminiClient.DEFAULT_MODEL }
+        db.putMeta(KEY_GEMINI_MODEL, clean)
+    }
+
+    fun geminiBaseUrl(): String {
+        val protocol = geminiProtocol()
+        return GeminiClient.normalizeBaseUrl(db.getMeta(KEY_GEMINI_BASE_URL), protocol)
+            ?: GeminiClient.presetById(geminiProviderId()).baseUrl
+    }
+
+    fun setGeminiBaseUrl(
+        rawUrl: String,
+        protocol: GeminiClient.ApiProtocol = geminiProtocol(),
+    ): Boolean {
+        val normalized = GeminiClient.normalizeBaseUrl(rawUrl, protocol) ?: return false
+        db.putMeta(KEY_GEMINI_BASE_URL, normalized)
+        return true
+    }
+
     companion object {
         private const val PAGE_SIZE = 100
         private const val MAX_PAGES = 30
@@ -3140,9 +3210,17 @@ class LedgerRepository(context: Context) {
         private const val KEY_THEME_BASE = "theme_base"
         private const val KEY_BALANCE_HIDDEN = "balance_hidden"
         private const val KEY_AVATAR = "avatar_ref"
+        private const val KEY_GEMINI_PROVIDER_ID = "gemini_provider_id"
+        private const val KEY_GEMINI_PROTOCOL = "gemini_protocol"
+        private const val KEY_GEMINI_MODEL = "gemini_model"
+        private const val KEY_GEMINI_BASE_URL = "gemini_base_url"
 
         /** 预置的两张风景图（打包在 assets 里） */
         val DEFAULT_HERO_IMAGES = listOf("asset:aiwan1.jpg", "asset:yuelu1.jpg")
+        /** 预置的 Gemini 极光星云矢量头图（程序化绘制，零图片体积） */
+        const val GEMINI_HERO_IMAGE = "brand:gemini"
+        /** 历史版本持久化过的静态图引用，保留用于无缝兼容映射 */
+        const val LEGACY_GEMINI_HERO_IMAGE = "asset:gemini_aurora.jpg"
         private const val KEY_NOTIF_DIAGNOSTICS = "notif_diagnostics"
         private const val KEY_NOTIF_LOG = "notif_diag_log"
 

@@ -82,4 +82,41 @@ class CredentialStoreTest {
         assertNull(s.loadWebSession())
         assertEquals(false, s.hasWebSession())
     }
+
+    @Test
+    fun `Gemini API Key 加密保存不抛异常，clearGeminiApiKey 后读不到`() {
+        val s = store()
+        val outcome = runCatching { s.saveGeminiApiKey("AIzaTestKey1234567890") }
+        assertTrue("saveGeminiApiKey 不允许抛异常", outcome.isSuccess)
+        if (outcome.getOrThrow()) {
+            assertEquals("AIzaTestKey1234567890", s.loadGeminiApiKey())
+            assertTrue(s.hasGeminiApiKey())
+        } else {
+            assertNull(s.loadGeminiApiKey())
+        }
+        s.clearGeminiApiKey()
+        assertNull(s.loadGeminiApiKey())
+        assertEquals(false, s.hasGeminiApiKey())
+    }
+
+    @Test
+    fun `多服务商 API Key 独立隔离保存，清除单个不影响其他服务商`() {
+        val s = store()
+        val gSaved = runCatching { s.saveAiApiKey("gemini", "AIzaGeminiOnlyKey") }.getOrDefault(false)
+        val dSaved = runCatching { s.saveAiApiKey("deepseek", "sk-DeepSeekOnlyKey") }.getOrDefault(false)
+        if (gSaved && dSaved) {
+            assertEquals("AIzaGeminiOnlyKey", s.loadAiApiKey("gemini"))
+            assertEquals("sk-DeepSeekOnlyKey", s.loadAiApiKey("deepseek"))
+            assertEquals(setOf("gemini", "deepseek"), s.configuredAiProviders(listOf("gemini", "deepseek", "qwen")))
+            s.clearAiApiKey("deepseek")
+            assertNull(s.loadAiApiKey("deepseek"))
+            assertEquals("AIzaGeminiOnlyKey", s.loadAiApiKey("gemini"))
+            s.clearAllAiApiKeys()
+            assertNull(s.loadAiApiKey("gemini"))
+        } else {
+            s.clearAllAiApiKeys()
+            assertNull(s.loadAiApiKey("gemini"))
+            assertNull(s.loadAiApiKey("deepseek"))
+        }
+    }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +86,7 @@ fun AddEntryDialog(
     availableTags: List<String> = EntryTags.DEFAULT_TAGS,
     onAddCustomCategory: ((topCategory: String, subCategory: String) -> Unit)? = null,
     onAddUserTag: ((tag: String) -> Unit)? = null,
+    onOpenAiEntry: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (
         amount: String,
@@ -302,12 +304,22 @@ fun AddEntryDialog(
                                 letterSpacing = 1.6.sp,
                             )
                         }
-                        if (savedBatchCount > 0) {
-                            Text(
-                                "已连记 $savedBatchCount 笔",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Ak.accent,
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (savedBatchCount > 0) {
+                                Text(
+                                    "已连记 $savedBatchCount 笔",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Ak.accent,
+                                )
+                            }
+                            if (onOpenAiEntry != null) {
+                                TextButton(
+                                    onClick = onOpenAiEntry,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text("AI 记账", color = Ak.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))

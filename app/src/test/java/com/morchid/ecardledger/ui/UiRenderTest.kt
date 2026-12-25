@@ -12,6 +12,7 @@ import com.morchid.ecardledger.data.Account
 import com.morchid.ecardledger.data.AccountIds
 import com.morchid.ecardledger.data.AccountType
 import com.morchid.ecardledger.data.CardInfo
+import com.morchid.ecardledger.data.GeminiAssistant
 import com.morchid.ecardledger.data.LedgerEntry
 import com.morchid.ecardledger.data.LedgerRepository
 import com.morchid.ecardledger.data.NotificationLogEntry
@@ -1149,5 +1150,210 @@ class UiRenderTest {
         }
         compose.onNodeWithText("有 2 条待确认记录（未读到金额）").assertExists()
         compose.onNodeWithText("逐条快速处理 ›").assertExists()
+    }
+
+    // ------------------------------------------------ 多模型 AI 助手与 Gemini 美术主题渲染
+
+    @Test
+    fun `我的页展示多模型 AI 助手卡片并支持切换 DeepSeek 等服务商预设`() {
+        compose.setContent {
+            EcardLedgerTheme {
+                ProfileScreen(
+                    state = profileState().copy(
+                        geminiConfigured = false,
+                        geminiModel = "gemini-helium",
+                    ),
+                )
+            }
+        }
+        compose.onNodeWithText("AI 记账助手（支持多模型）").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("配置大模型 API").performScrollTo().performClick()
+        compose.onNodeWithText("DeepSeek").performScrollTo().performClick()
+        compose.onNodeWithText("DeepSeek API Key").performScrollTo().assertExists()
+        // 选中预设后：预设芯片与自定义模型输入框两处同时出现 deepseek-chat
+        compose.onAllNodesWithText("deepseek-chat").assertCountEquals(2)
+        compose.onNodeWithText("保存配置").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `五大 AI 品牌主题套装完整渲染不崩且正确激活对应视觉风格`() {
+        var appliedPreset: BrandThemePreset? = null
+        compose.setContent {
+            EcardLedgerTheme(base = AkBase.GEMINI, accent = AkAccent.GEMINI) {
+                ProfileScreen(
+                    state = profileState().copy(
+                        themeBase = AkBase.GEMINI.name,
+                        themeAccent = AkAccent.GEMINI.name,
+                        heroImages = listOf(LedgerRepository.GEMINI_HERO_IMAGE),
+                    ),
+                    actions = ProfileActions(
+                        onApplyBrandTheme = { appliedPreset = it },
+                    ),
+                )
+            }
+        }
+        org.junit.Assert.assertTrue("选中星云/星辉应激活 Ak.isGeminiStyle", Ak.isGeminiStyle)
+        assertEquals(AkVisualStyle.GEMINI, Ak.visualStyle)
+        compose.onNodeWithText("AI 品牌主题套装（一键换肤）").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Gemini 星辉").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("DeepSeek 鲸蓝").performScrollTo().assertExists()
+        compose.onNodeWithText("ChatGPT 极简").performScrollTo().assertExists()
+        compose.onNodeWithText("Claude 暖陶").performScrollTo().performClick()
+        assertEquals(BrandThemePreset.CLAUDE, appliedPreset)
+    }
+
+    @Test
+    fun `Claude 暖陶、ChatGPT 极简、DeepSeek 鲸蓝与 Qwen 紫穹主题渲染资产页不崩`() {
+        assertEquals(AkVisualStyle.DEEPSEEK, AkVisualStyle.resolve(AkBase.FROST, AkAccent.DEEPSEEK))
+        assertEquals(AkVisualStyle.CHATGPT, AkVisualStyle.resolve(AkBase.CHATGPT, AkAccent.CHATGPT))
+        assertEquals(AkVisualStyle.CLAUDE, AkVisualStyle.resolve(AkBase.CLAUDE, AkAccent.CLAUDE))
+        assertEquals(AkVisualStyle.QWEN, AkVisualStyle.resolve(AkBase.FROST, AkAccent.QWEN))
+
+        compose.setContent {
+            EcardLedgerTheme(base = AkBase.CLAUDE, accent = AkAccent.CLAUDE) {
+                AssetScreen(
+                    state = accountState(entries()).copy(
+                        themeBase = AkBase.CLAUDE.name,
+                        themeAccent = AkAccent.CLAUDE.name,
+                        heroImages = listOf(BrandThemePreset.BRAND_HERO_CLAUDE),
+                    ),
+                )
+            }
+        }
+        assertEquals(AkVisualStyle.CLAUDE, Ak.visualStyle)
+        compose.onNodeWithText("总资产").assertExists()
+    }
+
+    @Test
+    fun `统计页渲染 Gemini AI 消费洞察结果卡片`() {
+        val insight = GeminiAssistant.SpendingInsight(
+            headline = "本月餐饮支出可控",
+            summary = "本期支出结构平稳，食堂消费占比最高。",
+            highlights = listOf("食堂支出稳定"),
+            warnings = listOf("洗浴消费小幅上升"),
+            suggestions = listOf("继续保持日常预算"),
+        )
+        compose.setContent {
+            EcardLedgerTheme {
+                StatsScreen(
+                    entries = entries(),
+                    geminiConfigured = true,
+                    aiInsightPeriodKey = "2026-09",
+                    aiInsight = insight,
+                    onGenerateAiInsight = { _, _, _ -> },
+                )
+            }
+        }
+        compose.onNodeWithText("AI 消费洞察").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("本月餐饮支出可控").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("· 食堂支出稳定").performScrollTo().assertExists()
+        compose.onNodeWithText("· 继续保持日常预算").performScrollTo().assertExists()
+        compose.onNodeWithText("复制报告").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `AI 记账页支持入账前就地微调收支方向并保存修改后结果`() {
+        val candidate = GeminiAssistant.AiParsedEntry(
+            id = "ai-edit-1",
+            merchant = "二食堂牛肉面",
+            amountCents = 1650L,
+            isIncome = false,
+            category = "餐饮/食堂",
+            accountId = "campus:csu",
+            accountLabel = "校园卡",
+            epochMillis = 1_790_000_000_000L,
+            timeText = "2026-09-28 12:00",
+            note = "午餐",
+            tags = listOf("必要"),
+        )
+        var savedEntries: List<GeminiAssistant.AiParsedEntry> = emptyList()
+        compose.setContent {
+            EcardLedgerTheme {
+                AiEntryScreen(
+                    state = accountState(entries()).copy(
+                        geminiConfigured = true,
+                        aiParsedEntries = listOf(candidate),
+                    ),
+                    onBack = {},
+                    onParse = { _, _ -> },
+                    onSaveEntries = { savedEntries = it },
+                )
+            }
+        }
+        compose.onNodeWithText("微调").performScrollTo().performClick()
+        // 第一个「收入」是收支方向芯片（第二个是一级分类里的「收入」）
+        compose.onAllNodesWithText("收入")[0].performScrollTo().performClick()
+        compose.onNodeWithText("微信").performScrollTo().performClick()
+        compose.onNodeWithText("保存选中的 1 笔账目").performScrollTo().performClick()
+        assertEquals(1, savedEntries.size)
+        assertEquals(true, savedEntries.first().isIncome)
+        assertEquals(AccountIds.WECHAT, savedEntries.first().accountId)
+    }
+
+    @Test
+    fun `AI 记账页渲染识别结果并可回调保存选中账目`() {
+        val candidate = GeminiAssistant.AiParsedEntry(
+            id = "ai-1",
+            merchant = "二食堂牛肉面",
+            amountCents = 1650L,
+            isIncome = false,
+            category = "餐饮/食堂",
+            accountId = "campus:csu",
+            accountLabel = "校园卡",
+            epochMillis = 1_790_000_000_000L,
+            timeText = "2026-09-28 12:00",
+            note = "午餐",
+            tags = listOf("必要"),
+        )
+        var savedCount = 0
+        compose.setContent {
+            EcardLedgerTheme {
+                AiEntryScreen(
+                    state = accountState(entries()).copy(
+                        geminiConfigured = true,
+                        aiParsedEntries = listOf(candidate),
+                    ),
+                    onBack = {},
+                    onParse = { _, _ -> },
+                    onSaveEntries = { savedCount = it.size },
+                )
+            }
+        }
+        compose.onNodeWithText("AI 智能记账").assertIsDisplayed()
+        compose.onNodeWithText("二食堂牛肉面").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("-¥16.50").performScrollTo().assertExists()
+        compose.onNodeWithText("保存选中的 1 笔账目").performScrollTo().performClick()
+        assertEquals(1, savedCount)
+    }
+
+    @Test
+    fun `AI 助手页支持切换到时段账单分析并展示分析报告`() {
+        val insight = GeminiAssistant.SpendingInsight(
+            headline = "近 30 天餐饮占比 60%",
+            summary = "这段时间整体花销稳定，食堂为主。",
+            highlights = listOf("食堂消费频次高"),
+            warnings = listOf("周末聚餐单笔较高"),
+            suggestions = listOf("保持工作日食堂节奏"),
+        )
+        compose.setContent {
+            EcardLedgerTheme(base = AkBase.GEMINI, accent = AkAccent.GEMINI) {
+                AiEntryScreen(
+                    state = accountState(entries()).copy(
+                        geminiConfigured = true,
+                        aiRangeLabel = "2026-09-01 ~ 2026-09-30",
+                        aiRangeInsight = insight,
+                    ),
+                    onBack = {},
+                    onParse = { _, _ -> },
+                    onSaveEntries = {},
+                    initialTab = AiAssistantTab.RANGE_ANALYSIS,
+                )
+            }
+        }
+        compose.onNodeWithText("选择要分析的账单时间段").assertIsDisplayed()
+        compose.onNodeWithText("近 7 天").assertExists()
+        compose.onNodeWithText("近 30 天").assertExists()
+        compose.onNodeWithText("近 30 天餐饮占比 60%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("· 保持工作日食堂节奏").performScrollTo().assertExists()
     }
 }

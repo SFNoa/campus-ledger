@@ -25,6 +25,11 @@ enum class AkAccent(
     VIOLET("藕荷", "VIOLET", Color(0xFF9C8CFF), Color(0xFF150E33)),
     SAKURA("桃粉", "SAKURA", Color(0xFFFF8FB1), Color(0xFF3A0E1C)),
     AMBER("琥珀", "AMBER", Color(0xFFFFC24B), Color(0xFF2A1B00)),
+    GEMINI("星辉", "GEMINI", Color(0xFF8B6EFF), Color(0xFFFFFFFF)),
+    DEEPSEEK("鲸蓝", "DEEPSEEK", Color(0xFF4D6BFE), Color(0xFFFFFFFF)),
+    CHATGPT("极简", "CHATGPT", Color(0xFF10A37F), Color(0xFFFFFFFF)),
+    CLAUDE("暖陶", "CLAUDE", Color(0xFFD97757), Color(0xFFFFFFFF)),
+    QWEN("紫穹", "QWEN", Color(0xFF615CED), Color(0xFFFFFFFF)),
     ;
 
     companion object {
@@ -57,10 +62,19 @@ enum class AkBase(val label: String, val latin: String) {
 
     /** 深青：暗色底 */
     DARK("深青", "DARK"),
+
+    /** 星云：Gemini 风格深空极光玻璃底色 */
+    GEMINI("星云", "GEMINI"),
+
+    /** 暖纸：Claude 标志性温润羊皮纸米杏底色 */
+    CLAUDE("暖纸", "CLAUDE"),
+
+    /** 石墨：ChatGPT 标志性极简中性炭灰暗底 */
+    CHATGPT("石墨", "CHATGPT"),
     ;
 
     /** 浅色底要配浅色 Material 配色，否则对话框/输入框还是黑底 */
-    val isLight: Boolean get() = this != DARK
+    val isLight: Boolean get() = this != DARK && this != GEMINI && this != CHATGPT
 
     companion object {
         fun byName(name: String?): AkBase =
@@ -89,6 +103,9 @@ fun EcardLedgerTheme(
     }
     val surfaceContainerLowest = when (base) {
         AkBase.DARK -> Color(0xFF061317)
+        AkBase.GEMINI -> Color(0xFF121833)
+        AkBase.CHATGPT -> Color(0xFF141414)
+        AkBase.CLAUDE -> Color(0xFFFDFBF7)
         else -> Color(0xFFFFFFFF)
     }
     val surfaceContainerLow = when (base) {
@@ -96,16 +113,25 @@ fun EcardLedgerTheme(
         AkBase.WHITE -> Color(0xFFFAFDFE)
         AkBase.MIST -> Color(0xEBFFFFFF)
         AkBase.DARK -> Color(0xFF0A1B21)
+        AkBase.GEMINI -> Color(0xE01B254A)
+        AkBase.CHATGPT -> Color(0xFF1C1C1C)
+        AkBase.CLAUDE -> Color(0xFFF9F4EC)
     }
     val surfaceContainer = when (base) {
         AkBase.FROST -> Color(0xDEFFFFFF)
         AkBase.WHITE -> Color(0xFFF5F9FA)
         AkBase.MIST -> Color(0xF5FFFFFF)
         AkBase.DARK -> Color(0xFF0E232B)
+        AkBase.GEMINI -> Color(0xEB212D58)
+        AkBase.CHATGPT -> Color(0xFF212121)
+        AkBase.CLAUDE -> Color(0xFFF3ECE0)
     }
     // 对话框（AlertDialog）默认读 surfaceContainerHigh，必须是不透明且无紫色偏置的纯色
     val surfaceContainerHigh = when (base) {
         AkBase.DARK -> Color(0xFF102830)
+        AkBase.GEMINI -> Color(0xFF23305E)
+        AkBase.CHATGPT -> Color(0xFF282828)
+        AkBase.CLAUDE -> Color(0xFFFBF7F0)
         else -> Color(0xFFFFFFFF)
     }
     // Card 默认读 surfaceContainerHighest，在浅色半透明/暗色深青底上与网格背景自然分层
@@ -114,6 +140,9 @@ fun EcardLedgerTheme(
         AkBase.WHITE -> Color(0xFFF2F6F8)
         AkBase.MIST -> Color(0xF0FFFFFF)
         AkBase.DARK -> Color(0xFF132D36)
+        AkBase.GEMINI -> Color(0xF028376B)
+        AkBase.CHATGPT -> Color(0xFF2C2C2C)
+        AkBase.CLAUDE -> Color(0xFFF0E7D8)
     }
 
     MaterialTheme(

@@ -113,6 +113,7 @@ data class HomeActions(
     val onSetTags: ((orderId: String, tags: List<String>) -> Unit)? = null,
     val onAddCustomCategory: ((topCategory: String, subCategory: String) -> Unit)? = null,
     val onAddUserTag: ((tag: String) -> Unit)? = null,
+    val onOpenAiEntry: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -84,6 +84,8 @@ import com.morchid.ecardledger.ui.CategoryPickerDialog
 import com.morchid.ecardledger.ui.EcardLedgerTheme
 import com.morchid.ecardledger.ui.HomeActions
 import com.morchid.ecardledger.ui.ImportActions
+import com.morchid.ecardledger.ui.AiAssistantTab
+import com.morchid.ecardledger.ui.AiEntryScreen
 import com.morchid.ecardledger.ui.ImportScreen
 import com.morchid.ecardledger.ui.LedgerScreen
 import com.morchid.ecardledger.ui.LedgerViewModel
@@ -122,6 +124,9 @@ private sealed interface Screen {
 
     /** 绑定校园卡（从绑定中心进来时保留返回） */
     data object CampusBind : Screen
+
+    /** AI 助手（智能记账 / 时段账单分析，纯可选 BYOK） */
+    data class AiEntry(val initialTab: AiAssistantTab = AiAssistantTab.QUICK_ENTRY) : Screen
 }
 
 /**
@@ -214,6 +219,8 @@ class MainActivity : ComponentActivity() {
                     }
                     // 加密 zip 输密码后要接着读同一个 uri
                     var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
+                    // 二级页请求回主界面并切到指定底栏 Tab（如未配 Key 时点「前往配置大模型 API」直达「我的」）
+                    var pendingMainTab by remember { mutableStateOf<Int?>(null) }
 
                     /**
                      * 系统返回键（手势返回同理）：**先按层级退回上一级**，而不是直接退出。
@@ -326,6 +333,8 @@ class MainActivity : ComponentActivity() {
                                 onPush = ::push,
                                 openQuickAddRequest = pendingQuickAdd,
                                 onConsumeQuickAddRequest = { pendingQuickAdd = false },
+                                pendingTab = pendingMainTab,
+                                onConsumePendingTab = { pendingMainTab = null },
                             )
                         }
 
@@ -441,6 +450,21 @@ class MainActivity : ComponentActivity() {
                                 onDismissNotice = viewModel::dismissImportNotice,
                             ),
                         )
+
+                        is Screen.AiEntry -> AiEntryScreen(
+                            state = state,
+                            onBack = ::pop,
+                            onParse = viewModel::parseWithGemini,
+                            onSaveEntries = viewModel::saveAiParsedEntries,
+                            onClearResults = viewModel::clearAiParseState,
+                            onAnalyzeRange = viewModel::analyzeRangeWithGemini,
+                            onCopiedReport = { viewModel.notifyCopied(" AI 账单分析报告") },
+                            onOpenSettings = {
+                                pendingMainTab = TAB_PROFILE
+                                pop()
+                            },
+                            initialTab = screen.initialTab,
+                        )
                     }
                     }
                 }
@@ -503,6 +527,8 @@ private fun MainTabs(
     onPush: (Screen) -> Unit,
     openQuickAddRequest: Boolean = false,
     onConsumeQuickAddRequest: () -> Unit = {},
+    pendingTab: Int? = null,
+    onConsumePendingTab: () -> Unit = {},
 ) {
     val pagerState = rememberPagerState(initialPage = TAB_ASSET, pageCount = { 4 })
     val scope = rememberCoroutineScope()
@@ -518,6 +544,13 @@ private fun MainTabs(
         if (openQuickAddRequest) {
             showQuickAdd = true
             onConsumeQuickAddRequest()
+        }
+    }
+
+    LaunchedEffect(pendingTab) {
+        if (pendingTab != null) {
+            pagerState.animateScrollToPage(pendingTab.coerceIn(0, 3))
+            onConsumePendingTab()
         }
     }
 
@@ -662,6 +695,10 @@ private fun MainTabs(
             availableTags = allTags,
             onAddCustomCategory = viewModel::addCustomCategory,
             onAddUserTag = viewModel::addUserTag,
+            onOpenAiEntry = {
+                showQuickAdd = false
+                onPush(Screen.AiEntry())
+            },
             onDismiss = { showQuickAdd = false },
             onConfirm = { amount, income, merchant, category, note, accountId ->
                 viewModel.addManualEntry(amount, income, merchant, category, note, accountId)
@@ -746,6 +783,7 @@ private fun MainTabs(
                             onSetTags = viewModel::setEntryTags,
                             onAddCustomCategory = viewModel::addCustomCategory,
                             onAddUserTag = viewModel::addUserTag,
+                            onOpenAiEntry = { onPush(Screen.AiEntry()) },
                         ),
                     )
                     TAB_ASSET -> AssetScreen(
@@ -771,6 +809,16 @@ private fun MainTabs(
                         showHero = true,
                         accounts = state.accounts,
                         accountBalances = state.accountBalances,
+                        geminiConfigured = state.geminiConfigured,
+                        geminiModel = state.geminiModel,
+                        aiInsightLoading = state.aiInsightLoading,
+                        aiInsightPeriodKey = state.aiInsightPeriodKey,
+                        aiInsight = state.aiInsight,
+                        aiInsightError = state.aiInsightError,
+                        onGenerateAiInsight = viewModel::analyzeStatsWithGemini,
+                        onOpenAiConfig = { scope.launch { pagerState.animateScrollToPage(TAB_PROFILE) } },
+                        onOpenRangeAnalysis = { onPush(Screen.AiEntry(AiAssistantTab.RANGE_ANALYSIS)) },
+                        onCopiedInsight = { viewModel.notifyCopied(" AI 消费洞察") },
                         modifier = Modifier.fillMaxSize(),
                     )
                     else -> ProfileScreen(
@@ -785,6 +833,9 @@ private fun MainTabs(
                             onAddHeroImage = viewModel::addHeroImage,
                             onRemoveHeroImage = viewModel::removeHeroImage,
                             onResetHeroImages = viewModel::resetHeroImages,
+                            onApplyGeminiArtTheme = viewModel::applyGeminiArtTheme,
+                            onApplyBrandTheme = viewModel::applyBrandTheme,
+                            onResetDefaultTheme = viewModel::resetDefaultTheme,
                             onSetBudget = viewModel::setDailyBudget,
                             onSetBudgetMode = viewModel::setBudgetMode,
                             onSetMonthlyBudget = viewModel::setMonthlyBudget,
@@ -797,6 +848,14 @@ private fun MainTabs(
                             onExportEncryptedBackup = viewModel::exportEncryptedBackupToUri,
                             onRestoreEncryptedBackup = viewModel::restoreEncryptedBackupFromUri,
                             onChangePassword = viewModel::changeLocalPassword,
+                            onOpenAiEntry = { onPush(Screen.AiEntry()) },
+                            onSaveGeminiConfig = { key, model, url ->
+                                viewModel.saveGeminiConfig(key, model, url)
+                            },
+                            onSaveAiProviderConfig = viewModel::saveGeminiConfig,
+                            onClearGeminiApiKey = { viewModel.clearGeminiApiKey() },
+                            onClearAiProviderKey = viewModel::clearGeminiApiKey,
+                            onTestGeminiConnection = viewModel::testGeminiConnection,
                             onLock = viewModel::lockLocal,
                             onDismissNotice = viewModel::consumeMessage,
                         ),
@@ -847,7 +906,8 @@ private fun AkBottomBar(
             // 全面屏手势条：底栏要自己留出导航栏高度，否则按钮会被盖住
             .navigationBarsPadding(),
     ) {
-        // 顶线：主题色指示条随 HorizontalPager 滑动进度 1:1 连续跟随
+        // 顶线：主题色指示条随 HorizontalPager 滑动进度 1:1 连续跟随（Gemini 风格下呈现蓝紫粉极光渐变）
+        val indicatorBrush = Ak.accentBrush
         Box(
             Modifier
                 .fillMaxWidth()
@@ -857,7 +917,7 @@ private fun AkBottomBar(
                     val segW = size.width / tabCount.toFloat()
                     val clampedPos = pagePosition.coerceIn(0f, (tabCount - 1).toFloat())
                     drawRect(
-                        color = Ak.accent,
+                        brush = indicatorBrush,
                         topLeft = Offset(clampedPos * segW, 0f),
                         size = Size(segW, size.height),
                     )

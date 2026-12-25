@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -77,6 +79,49 @@ object ImageStore {
         if (scaled !== oriented) oriented.recycle()
         scaled.recycle()
         "file:${target.absolutePath}"
+    }.getOrNull()
+
+    /**
+     * 将用户选择的图片（如纸质小票、账单截图）在内存中摆正 EXIF 方向并降采样编码为 JPEG Base64，
+     * 供 Gemini 多模态识别一次性发送，不写入本地持久化目录、不留孤儿文件。
+     */
+    fun encodeUriToJpegBase64(
+        context: Context,
+        uri: Uri,
+        maxEdge: Int = 1280,
+        quality: Int = 82,
+    ): String? = runCatching {
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxEdge)
+        }
+        val decoded = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, options)
+        } ?: return null
+
+        val oriented = applyExifOrientation(decoded, orientation)
+        if (oriented !== decoded) decoded.recycle()
+
+        val scaled = scaleDown(oriented, maxEdge)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        if (scaled !== oriented) oriented.recycle()
+        scaled.recycle()
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }.getOrNull()
 
     /**
@@ -217,6 +262,7 @@ object ImageStore {
     /** 只量尺寸，不解码像素（列表里判断「这张还能不能用」时用） */
     fun exists(context: Context, ref: String): Boolean = runCatching {
         when {
+            ref.startsWith("brand:") -> true
             assetName(ref) != null -> context.assets.open(assetName(ref)!!).use { true }
             filePath(ref) != null -> File(filePath(ref)!!).exists()
             else -> false

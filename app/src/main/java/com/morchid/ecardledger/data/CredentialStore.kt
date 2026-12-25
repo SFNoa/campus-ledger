@@ -130,15 +130,97 @@ class CredentialStore(context: Context) {
             .apply()
     }
 
+    /**
+     * 按服务商 ID 加密保存大模型 API Key（BYOK，各厂商独立隔离，切换厂商绝不串用或互覆）。
+     * 走 Android Keystore AES-256-GCM，绝不明文落进 SQLite meta 或备份文件。
+     */
+    fun saveAiApiKey(providerId: String, apiKey: String): Boolean = runCatching {
+        val norm = normalizeProviderId(providerId)
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) return false
+        val (iv, ct) = encrypt(trimmed)
+        prefs.edit()
+            .putString(aiIvKey(norm), iv)
+            .putString(aiCtKey(norm), ct)
+            .apply()
+        true
+    }.getOrDefault(false)
+
+    fun loadAiApiKey(providerId: String): String? {
+        val norm = normalizeProviderId(providerId)
+        val iv = prefs.getString(aiIvKey(norm), null)
+        val ct = prefs.getString(aiCtKey(norm), null)
+        if (iv != null && ct != null) {
+            return runCatching { decrypt(iv, ct).trim().takeIf { it.isNotEmpty() } }.getOrNull()
+        }
+        // 兼容升级前存放在单槽里的历史密钥（仅回退给默认 gemini 服务商，绝不串给其他厂商）
+        if (norm == DEFAULT_AI_PROVIDER) {
+            val legIv = prefs.getString(KEY_GEMINI_IV, null) ?: return null
+            val legCt = prefs.getString(KEY_GEMINI_CIPHERTEXT, null) ?: return null
+            return runCatching { decrypt(legIv, legCt).trim().takeIf { it.isNotEmpty() } }.getOrNull()
+        }
+        return null
+    }
+
+    fun hasAiApiKey(providerId: String): Boolean {
+        val norm = normalizeProviderId(providerId)
+        if (prefs.contains(aiCtKey(norm))) return true
+        return norm == DEFAULT_AI_PROVIDER && prefs.contains(KEY_GEMINI_CIPHERTEXT)
+    }
+
+    fun clearAiApiKey(providerId: String) {
+        val norm = normalizeProviderId(providerId)
+        val editor = prefs.edit()
+            .remove(aiIvKey(norm))
+            .remove(aiCtKey(norm))
+        if (norm == DEFAULT_AI_PROVIDER) {
+            editor.remove(KEY_GEMINI_IV).remove(KEY_GEMINI_CIPHERTEXT)
+        }
+        editor.apply()
+    }
+
+    fun clearAllAiApiKeys() {
+        val editor = prefs.edit()
+            .remove(KEY_GEMINI_IV)
+            .remove(KEY_GEMINI_CIPHERTEXT)
+        prefs.all.keys
+            .filter { it.startsWith(PREFIX_AI_IV) || it.startsWith(PREFIX_AI_CT) }
+            .forEach { editor.remove(it) }
+        editor.apply()
+    }
+
+    fun configuredAiProviders(knownIds: Collection<String>): Set<String> =
+        knownIds.map(::normalizeProviderId).filter(::hasAiApiKey).toSet()
+
+    /** 兼容旧单槽 API：默认操作 gemini 服务商 */
+    fun saveGeminiApiKey(apiKey: String): Boolean = saveAiApiKey(DEFAULT_AI_PROVIDER, apiKey)
+
+    fun loadGeminiApiKey(): String? = loadAiApiKey(DEFAULT_AI_PROVIDER)
+
+    fun hasGeminiApiKey(): Boolean = hasAiApiKey(DEFAULT_AI_PROVIDER)
+
+    fun clearGeminiApiKey() = clearAiApiKey(DEFAULT_AI_PROVIDER)
+
     fun clear() = prefs.edit().clear().apply()
+
+    private fun normalizeProviderId(raw: String): String =
+        raw.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "").ifEmpty { DEFAULT_AI_PROVIDER }
+
+    private fun aiIvKey(normId: String): String = "$PREFIX_AI_IV$normId"
+    private fun aiCtKey(normId: String): String = "$PREFIX_AI_CT$normId"
 
     private companion object {
         const val ALIAS = "ecard_ledger_master_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val DEFAULT_AI_PROVIDER = "gemini"
         const val KEY_USERNAME = "username"
         const val KEY_IV = "iv"
         const val KEY_CIPHERTEXT = "ciphertext"
         const val KEY_WEB_IV = "web_session_iv"
         const val KEY_WEB_CIPHERTEXT = "web_session_ciphertext"
+        const val KEY_GEMINI_IV = "gemini_api_key_iv"
+        const val KEY_GEMINI_CIPHERTEXT = "gemini_api_key_ciphertext"
+        const val PREFIX_AI_IV = "ai_api_key_iv:"
+        const val PREFIX_AI_CT = "ai_api_key_ct:"
     }
 }

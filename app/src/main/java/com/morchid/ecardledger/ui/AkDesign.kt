@@ -34,10 +34,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -80,6 +82,44 @@ object Ak {
     /** 当前底色 */
     var base: AkBase by mutableStateOf(AkBase.FROST)
         internal set
+
+    /** 当前激活的视觉体系（默认方舟；选 AI 品牌底色/主题色时自动切换到对应品牌美学） */
+    var visualStyle: AkVisualStyle by mutableStateOf(AkVisualStyle.ARKNIGHTS)
+        internal set
+
+    /** 兼容旧调用：是否启用 Gemini 极光星辉风格 */
+    val isGeminiStyle: Boolean get() = visualStyle == AkVisualStyle.GEMINI
+
+    /** 是否启用任意 AI 品牌柔和圆角风格（Gemini / DeepSeek / ChatGPT / Claude / Qwen） */
+    val isBrandStyle: Boolean get() = visualStyle.isAiBrand
+
+    /** Google Gemini 招牌四色极光色带：晴空蓝 → 星辉鸢尾紫 → 兰花粉紫 → 绯红玫瑰 */
+    val GEMINI_GRADIENT: List<Color> = AkVisualStyle.GEMINI.gradientColors
+
+    val accentBrush: Brush
+        get() = if (isBrandStyle) {
+            Brush.linearGradient(visualStyle.gradientColors)
+        } else {
+            SolidColor(accent)
+        }
+
+    val accentVerticalBrush: Brush
+        get() = if (isBrandStyle) {
+            Brush.verticalGradient(visualStyle.gradientColors)
+        } else {
+            SolidColor(accent)
+        }
+
+    val panelBorderBrush: Brush
+        get() = when (visualStyle) {
+            AkVisualStyle.ARKNIGHTS -> SolidColor(Line)
+            AkVisualStyle.CHATGPT -> SolidColor(if (base.isLight) Color(0x26000000) else Color(0x2EFFFFFF))
+            AkVisualStyle.CLAUDE -> SolidColor(if (base.isLight) Color(0x45D97757) else Color(0x52E89B6C))
+            else -> {
+                val alpha = if (base.isLight) 0.46f else 0.58f
+                Brush.linearGradient(visualStyle.gradientColors.map { it.copy(alpha = alpha) })
+            }
+        }
 
     // ---------------------------------------------------------------- 底色相关（随底色切换）
     var Bg: Color by mutableStateOf(Color(0xFFF5F9FA))
@@ -132,6 +172,7 @@ object Ak {
         base = b
         accent = a.color
         onAccent = a.onAccent
+        visualStyle = AkVisualStyle.resolve(b, a)
         when (b) {
             AkBase.FROST -> {
                 Bg = Color(0xFFF5F9FA); BgDeep = Color(0xFFEAF1F3)
@@ -172,6 +213,39 @@ object Ak {
                 Text = Color(0xFFE9F6F8); TextDim = Color(0xFF93AEB4); TextFaint = Color(0x70FFFFFF)
                 Income = Color(0xFF45E0A0); Expense = Color(0xFFFF6B7A); Warning = Color(0xFFFFA24B)
                 gridLine = Color(0x0AFFFFFF)
+            }
+            AkBase.GEMINI -> {
+                // 暮色靛蓝星云底色：提亮整体明度并带入柔和蓝紫星云质感，彻底告别纯黑压抑感
+                Bg = Color(0xFF161E3D); BgDeep = Color(0xFF101630)
+                Panel = Color(0xB8212D58); PanelHigh = Color(0xDB2C3B70)
+                PanelSolid = Color(0xFF1F2B52)
+                Scrim = Color(0xE6172042); ScrimLight = Color(0xA6172042)
+                Line = Color(0x429EB8FF); LineStrong = Color(0x70C68BFF)
+                Text = Color(0xFFF4F7FF); TextDim = Color(0xFFB6C4E8); TextFaint = Color(0x8FB6C4E8)
+                Income = Color(0xFF4CE8BD); Expense = Color(0xFFFF7597); Warning = Color(0xFFFFBE64)
+                gridLine = Color(0x149EB8FF)
+            }
+            AkBase.CLAUDE -> {
+                // Claude 温润羊皮纸米杏底 + 柔和咖啡炭墨字
+                Bg = Color(0xFFF5EFE6); BgDeep = Color(0xFFEBE2D5)
+                Panel = Color(0xEBFCF9F4); PanelHigh = Color(0xFFF3ECE0)
+                PanelSolid = Color(0xFFFCF9F4)
+                Scrim = Color(0xEBFAF5EC); ScrimLight = Color(0xB8FAF5EC)
+                Line = Color(0x2B8C5B3E); LineStrong = Color(0x4AD97757)
+                Text = Color(0xFF2B221B); TextDim = Color(0xFF6B5B4E); TextFaint = Color(0x996B5B4E)
+                Income = Color(0xFF2D8A68); Expense = Color(0xFFC94F42); Warning = Color(0xFFD97757)
+                gridLine = Color(0x128C5B3E)
+            }
+            AkBase.CHATGPT -> {
+                // ChatGPT 极简中性石墨炭灰暗底（零蓝紫偏色，极净高对比）
+                Bg = Color(0xFF171717); BgDeep = Color(0xFF101010)
+                Panel = Color(0xEB212121); PanelHigh = Color(0xFF2C2C2C)
+                PanelSolid = Color(0xFF212121)
+                Scrim = Color(0xEB171717); ScrimLight = Color(0xB3171717)
+                Line = Color(0x26FFFFFF); LineStrong = Color(0x45FFFFFF)
+                Text = Color(0xFFECECEC); TextDim = Color(0xFFA3A3A3); TextFaint = Color(0x78A3A3A3)
+                Income = Color(0xFF19C37D); Expense = Color(0xFFF87171); Warning = Color(0xFFFBBF24)
+                gridLine = Color(0x0DFFFFFF)
             }
         }
     }
@@ -224,9 +298,234 @@ class AkCutCorner(
 }
 
 /**
- * 面板：深色底 + 细边框 + 切角。
+ * Gemini 招牌四角星芒矢量徽记（纯 Path 二次贝塞尔曲线绘制，任意 DPI 锐利清晰）。
+ */
+@Composable
+fun GeminiSparkle(
+    size: Dp = 14.dp,
+    modifier: Modifier = Modifier,
+    brush: Brush = Brush.linearGradient(Ak.GEMINI_GRADIENT),
+) {
+    Box(
+        modifier
+            .size(size)
+            .drawBehind {
+                val cx = this.size.width / 2f
+                val cy = this.size.height / 2f
+                val rx = this.size.width / 2f
+                val ry = this.size.height / 2f
+                val path = Path().apply {
+                    moveTo(cx, cy - ry)
+                    quadraticTo(cx, cy, cx + rx, cy)
+                    quadraticTo(cx, cy, cx, cy + ry)
+                    quadraticTo(cx, cy, cx - rx, cy)
+                    quadraticTo(cx, cy, cx, cy - ry)
+                    close()
+                }
+                drawPath(path, brush = brush)
+            },
+    )
+}
+
+/**
+ * 矢量程序化绘制的 Gemini 极光星云头图（任意 DPI 零压缩伪影，且自动适配深浅底色）：
+ *  - 深色星云底：暮色靛蓝 → 鸢尾紫底色 + 三层流动丝绸极光光带 + 晶透光晕 + 四角星芒星座；
+ *  - 浅色底配星辉：梦幻珠光晴空蓝 → 淡薰衣草紫 → 柔和樱粉极光流带。
+ */
+@Composable
+fun GeminiAuroraArt(modifier: Modifier = Modifier) {
+    val isLight = Ak.base.isLight
+    Box(
+        modifier.drawBehind {
+            val w = size.width
+            val h = size.height
+
+            // 1. 氛围底色渐变
+            val bgColors = if (isLight) {
+                listOf(
+                    Color(0xFFDBE9FF),
+                    Color(0xFFE7DCFF),
+                    Color(0xFFFFE0EC),
+                )
+            } else {
+                listOf(
+                    Color(0xFF1A275A),
+                    Color(0xFF28205F),
+                    Color(0xFF3A1E58),
+                )
+            }
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = bgColors,
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                ),
+            )
+
+            // 2. 底部柔和星云光团（提供立体纵深）
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF4FC3FF).copy(alpha = if (isLight) 0.45f else 0.52f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * 0.16f, h * 0.28f),
+                    radius = w * 0.46f,
+                ),
+                radius = w * 0.46f,
+                center = Offset(w * 0.16f, h * 0.28f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF8B6EFF).copy(alpha = if (isLight) 0.42f else 0.58f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * 0.56f, h * 0.42f),
+                    radius = w * 0.50f,
+                ),
+                radius = w * 0.50f,
+                center = Offset(w * 0.56f, h * 0.42f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFFF729F).copy(alpha = if (isLight) 0.36f else 0.46f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * 0.88f, h * 0.30f),
+                    radius = w * 0.42f,
+                ),
+                radius = w * 0.42f,
+                center = Offset(w * 0.88f, h * 0.30f),
+            )
+
+            // 3. 第一层流动丝绸极光丝带（天蓝 → 鸢尾紫 → 玫瑰粉）
+            val ribbon1 = Path().apply {
+                moveTo(-w * 0.05f, h * 0.72f)
+                cubicTo(w * 0.24f, h * 0.14f, w * 0.58f, h * 0.92f, w * 1.05f, h * 0.24f)
+                lineTo(w * 1.05f, h * 0.52f)
+                cubicTo(w * 0.60f, h * 1.08f, w * 0.26f, h * 0.38f, -w * 0.05f, h * 0.95f)
+                close()
+            }
+            drawPath(
+                path = ribbon1,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF4FC3FF).copy(alpha = if (isLight) 0.52f else 0.62f),
+                        Color(0xFF8B6EFF).copy(alpha = if (isLight) 0.55f else 0.68f),
+                        Color(0xFFD06BFF).copy(alpha = if (isLight) 0.52f else 0.65f),
+                        Color(0xFFFF7EA5).copy(alpha = if (isLight) 0.48f else 0.58f),
+                    ),
+                    start = Offset(0f, h * 0.5f),
+                    end = Offset(w, h * 0.3f),
+                ),
+            )
+
+            // 4. 第二层交错晶透棱镜极光带
+            val ribbon2 = Path().apply {
+                moveTo(-w * 0.05f, h * 0.32f)
+                cubicTo(w * 0.30f, h * 0.78f, w * 0.66f, h * 0.06f, w * 1.05f, h * 0.62f)
+                lineTo(w * 1.05f, h * 0.78f)
+                cubicTo(w * 0.64f, h * 0.26f, w * 0.30f, h * 0.94f, -w * 0.05f, h * 0.48f)
+                close()
+            }
+            drawPath(
+                path = ribbon2,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF91D5FF).copy(alpha = if (isLight) 0.42f else 0.45f),
+                        Color(0xFFC490FF).copy(alpha = if (isLight) 0.46f else 0.52f),
+                        Color(0xFFFF96B8).copy(alpha = if (isLight) 0.40f else 0.46f),
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                ),
+            )
+
+            // 5. 高光流线描边（模拟玻璃折射边缘）
+            val highlightStroke = Path().apply {
+                moveTo(-w * 0.04f, h * 0.72f)
+                cubicTo(w * 0.24f, h * 0.14f, w * 0.58f, h * 0.92f, w * 1.04f, h * 0.24f)
+            }
+            drawPath(
+                path = highlightStroke,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.08f),
+                        Color.White.copy(alpha = if (isLight) 0.85f else 0.68f),
+                        Color(0xFFFFD1E8).copy(alpha = if (isLight) 0.75f else 0.58f),
+                        Color.White.copy(alpha = 0.12f),
+                    ),
+                ),
+                style = Stroke(width = 1.6.dp.toPx()),
+            )
+
+            // 6. Gemini 四角星芒星座（主星 + 伴星 + 微光星尘）
+            fun drawStar(cx: Float, cy: Float, radius: Float, alpha: Float, glow: Boolean) {
+                if (glow) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = alpha * 0.55f),
+                                Color(0xFFB594FF).copy(alpha = alpha * 0.28f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(cx, cy),
+                            radius = radius * 2.4f,
+                        ),
+                        radius = radius * 2.4f,
+                        center = Offset(cx, cy),
+                    )
+                }
+                val star = Path().apply {
+                    moveTo(cx, cy - radius)
+                    quadraticTo(cx, cy, cx + radius, cy)
+                    quadraticTo(cx, cy, cx, cy + radius)
+                    quadraticTo(cx, cy, cx - radius, cy)
+                    quadraticTo(cx, cy, cx, cy - radius)
+                    close()
+                }
+                drawPath(
+                    path = star,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = alpha),
+                            Color(0xFFE3D4FF).copy(alpha = alpha * 0.95f),
+                            Color(0xFFFFC2DC).copy(alpha = alpha * 0.90f),
+                        ),
+                        start = Offset(cx - radius, cy - radius),
+                        end = Offset(cx + radius, cy + radius),
+                    ),
+                )
+            }
+
+            val baseR = minOf(w, h)
+            drawStar(w * 0.80f, h * 0.34f, baseR * 0.15f, 0.96f, glow = true)
+            drawStar(w * 0.89f, h * 0.24f, baseR * 0.075f, 0.85f, glow = true)
+            drawStar(w * 0.72f, h * 0.22f, baseR * 0.055f, 0.72f, glow = false)
+            drawStar(w * 0.22f, h * 0.36f, baseR * 0.095f, 0.82f, glow = true)
+            drawStar(w * 0.15f, h * 0.26f, baseR * 0.048f, 0.65f, glow = false)
+
+            // 精致微光星点
+            val dotColor = if (isLight) Color.White.copy(alpha = 0.80f) else Color(0xFFEFF4FF).copy(alpha = 0.72f)
+            listOf(
+                Triple(0.36f, 0.26f, 2.0f),
+                Triple(0.48f, 0.52f, 1.8f),
+                Triple(0.62f, 0.34f, 2.2f),
+                Triple(0.92f, 0.56f, 1.8f),
+                Triple(0.08f, 0.52f, 1.6f),
+            ).forEach { (fx, fy, r) ->
+                drawCircle(dotColor, radius = r.dp.toPx(), center = Offset(w * fx, h * fy))
+            }
+        },
+    )
+}
+
+/**
+ * 面板：默认方舟硬切角；切换为 Gemini 星辉/星云风时自动切换为柔和星云玻璃卡片 + 蓝紫粉极光描边与星芒徽记。
  *
- * @param accent 左上角的小色块（方舟面板常见的身份标识）；null 不画
+ * @param accent 左上角的小色块；null 不画
  * @param tag 右上角的短标签（如 "TODAY"）
  */
 @Composable
@@ -237,26 +536,72 @@ fun AkPanel(
     contentPadding: Dp = 14.dp,
     content: @Composable () -> Unit,
 ) {
+    val style = Ak.visualStyle
+    val brand = style.isAiBrand
+    val cornerDp = when (style) {
+        AkVisualStyle.GEMINI, AkVisualStyle.QWEN -> 16.dp
+        AkVisualStyle.CLAUDE -> 14.dp
+        AkVisualStyle.DEEPSEEK, AkVisualStyle.CHATGPT -> 12.dp
+        AkVisualStyle.ARKNIGHTS -> 0.dp
+    }
+    val shape: Shape = if (brand) RoundedCornerShape(cornerDp) else AkCutCorner()
+    val panelWash: Brush = when (style) {
+        AkVisualStyle.GEMINI -> {
+            val a = if (Ak.base.isLight) 0.08f else 0.14f
+            Brush.linearGradient(listOf(Color(0xFF8B6EFF).copy(alpha = a), Color(0xFFD06BFF).copy(alpha = a * 0.65f), Color.Transparent))
+        }
+        AkVisualStyle.DEEPSEEK -> {
+            val a = if (Ak.base.isLight) 0.06f else 0.12f
+            Brush.linearGradient(listOf(Color(0xFF4D6BFE).copy(alpha = a), Color(0xFF38BDF8).copy(alpha = a * 0.45f), Color.Transparent))
+        }
+        AkVisualStyle.QWEN -> {
+            val a = if (Ak.base.isLight) 0.07f else 0.13f
+            Brush.linearGradient(listOf(Color(0xFF615CED).copy(alpha = a), Color(0xFF9E6BFF).copy(alpha = a * 0.55f), Color.Transparent))
+        }
+        AkVisualStyle.CLAUDE -> {
+            val a = if (Ak.base.isLight) 0.05f else 0.10f
+            Brush.linearGradient(listOf(Color(0xFFD97757).copy(alpha = a), Color.Transparent))
+        }
+        else -> SolidColor(Color.Transparent)
+    }
     Box(
         modifier
-            .clip(AkCutCorner())
+            .clip(shape)
             .background(Ak.Panel)
-            .border(1.dp, Ak.Line, AkCutCorner()),
+            .background(panelWash)
+            .border(if (style == AkVisualStyle.GEMINI || style == AkVisualStyle.QWEN) 1.2.dp else 1.dp, Ak.panelBorderBrush, shape),
     ) {
         if (accent != null) {
-            Box(
-                Modifier
-                    .padding(start = 1.dp, top = 1.dp)
-                    .size(width = 3.dp, height = 22.dp)
-                    .background(accent),
-            )
+            if (brand) {
+                Box(
+                    Modifier
+                        .padding(start = 1.dp, top = 12.dp)
+                        .size(width = 3.dp, height = 22.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(
+                            if (accent == Ak.accent) Ak.accentVerticalBrush else SolidColor(accent),
+                        ),
+                )
+            } else {
+                Box(
+                    Modifier
+                        .padding(start = 1.dp, top = 1.dp)
+                        .size(width = 3.dp, height = 22.dp)
+                        .background(accent),
+                )
+            }
         }
         Column(Modifier.padding(contentPadding)) {
             if (tag != null) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (brand) {
+                        BrandEmblem(style = style, size = 10.dp)
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Text(
                         tag,
                         color = Ak.TextFaint,
@@ -289,7 +634,7 @@ fun AkSectionTitle(
         Box(
             Modifier
                 .size(width = 3.dp, height = 16.dp)
-                .background(Ak.accent),
+                .background(Ak.accentVerticalBrush),
         )
         Spacer(Modifier.width(8.dp))
         Text(
@@ -424,11 +769,15 @@ fun AkTopBar(
             TextButton(onClick = onBack) {
                 Text("返回", color = Ak.TextDim, fontSize = 14.sp)
             }
-            Box(
-                Modifier
-                    .size(width = 3.dp, height = 16.dp)
-                    .background(Ak.accent),
-            )
+            if (Ak.isBrandStyle) {
+                BrandEmblem(style = Ak.visualStyle, size = 16.dp)
+            } else {
+                Box(
+                    Modifier
+                        .size(width = 3.dp, height = 16.dp)
+                        .background(Ak.accent),
+                )
+            }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -463,13 +812,13 @@ fun AkToastBanner(
     modifier: Modifier = Modifier,
 ) {
     val closeInteraction = remember { MutableInteractionSource() }
-    val shape = AkCutCorner(cut = 8.dp)
+    val shape: Shape = if (Ak.isBrandStyle) RoundedCornerShape(14.dp) else AkCutCorner(cut = 8.dp)
     Box(
         modifier
             .fillMaxWidth()
             .clip(shape)
             .background(Ak.PanelSolid)
-            .border(1.dp, Ak.LineStrong, shape),
+            .border(1.dp, if (Ak.isBrandStyle) Ak.panelBorderBrush else SolidColor(Ak.LineStrong), shape),
     ) {
         Row(
             Modifier
@@ -477,11 +826,15 @@ fun AkToastBanner(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .size(width = 3.dp, height = 18.dp)
-                    .background(Ak.accent),
-            )
+            if (Ak.isBrandStyle) {
+                BrandEmblem(style = Ak.visualStyle, size = 14.dp)
+            } else {
+                Box(
+                    Modifier
+                        .size(width = 3.dp, height = 18.dp)
+                        .background(Ak.accent),
+                )
+            }
             Spacer(Modifier.width(10.dp))
             Text(
                 message,
@@ -533,35 +886,208 @@ fun AkTag(
 }
 
 /**
- * 背景装饰：极暗的网格 + 一条斜向色块。
+ * 背景装饰：
+ *  - 默认方舟模式：极暗网格 + 右上角斜向色块；
+ *  - Gemini 极光星辉模式：蓝紫粉柔和极光光晕 + 细腻星点微光。
  * 用 drawBehind 画，不给布局增加任何节点。
  */
 @Composable
 fun AkBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val style = Ak.visualStyle
+    val light = Ak.base.isLight
     Box(
         modifier
             .background(Ak.Bg)
             .drawBehind {
-                val step = 44.dp.toPx()
-                val lineColor = Ak.gridLine
-                var x = 0f
-                while (x <= size.width) {
-                    drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1f)
-                    x += step
+                when (style) {
+                    AkVisualStyle.GEMINI -> {
+                        if (!light) {
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(Color(0xFF17224A), Color(0xFF1D1D48), Color(0xFF281D4B)),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                ),
+                            )
+                        } else {
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFF4FA8FF).copy(alpha = 0.08f),
+                                        Color(0xFF8B6EFF).copy(alpha = 0.07f),
+                                        Color(0xFFFF729F).copy(alpha = 0.06f),
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                ),
+                            )
+                        }
+                        val glowAlphaPrimary = if (light) 0.20f else 0.42f
+                        val glowAlphaSecondary = if (light) 0.18f else 0.36f
+                        val glowAlphaRose = if (light) 0.14f else 0.28f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF4FA8FF).copy(alpha = glowAlphaPrimary), Color.Transparent),
+                                center = Offset(size.width * 0.88f, size.height * 0.10f),
+                                radius = size.width * 0.78f,
+                            ),
+                            radius = size.width * 0.78f,
+                            center = Offset(size.width * 0.88f, size.height * 0.10f),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF8B6EFF).copy(alpha = glowAlphaSecondary), Color.Transparent),
+                                center = Offset(size.width * 0.12f, size.height * 0.42f),
+                                radius = size.width * 0.72f,
+                            ),
+                            radius = size.width * 0.72f,
+                            center = Offset(size.width * 0.12f, size.height * 0.42f),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFFFF729F).copy(alpha = glowAlphaRose), Color.Transparent),
+                                center = Offset(size.width * 0.80f, size.height * 0.85f),
+                                radius = size.width * 0.68f,
+                            ),
+                            radius = size.width * 0.68f,
+                            center = Offset(size.width * 0.80f, size.height * 0.85f),
+                        )
+                        val starColor = if (light) Color(0x4D8B6EFF) else Color(0x75E5EEFF)
+                        listOf(
+                            Triple(0.14f, 0.12f, 2.2f),
+                            Triple(0.84f, 0.22f, 2.8f),
+                            Triple(0.68f, 0.08f, 1.8f),
+                            Triple(0.26f, 0.66f, 2.0f),
+                            Triple(0.90f, 0.58f, 2.4f),
+                            Triple(0.18f, 0.88f, 1.8f),
+                        ).forEach { (fx, fy, r) ->
+                            drawCircle(starColor, radius = r.dp.toPx(), center = Offset(size.width * fx, size.height * fy))
+                        }
+                    }
+
+                    AkVisualStyle.DEEPSEEK -> {
+                        // DeepSeek 冰川雾蓝 / 深海科技蓝渐变 + 极细科技点阵
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = if (light) {
+                                    listOf(Color(0xFFF3F7FF), Color(0xFFEDF4FF), Color(0xFFF5FAFF))
+                                } else {
+                                    listOf(Color(0xFF0A1430), Color(0xFF10204A), Color(0xFF0B1A3B))
+                                },
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            ),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF4D6BFE).copy(alpha = if (light) 0.14f else 0.30f), Color.Transparent),
+                                center = Offset(size.width * 0.85f, size.height * 0.18f),
+                                radius = size.width * 0.72f,
+                            ),
+                            radius = size.width * 0.72f,
+                            center = Offset(size.width * 0.85f, size.height * 0.18f),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF38BDF8).copy(alpha = if (light) 0.12f else 0.22f), Color.Transparent),
+                                center = Offset(size.width * 0.15f, size.height * 0.72f),
+                                radius = size.width * 0.68f,
+                            ),
+                            radius = size.width * 0.68f,
+                            center = Offset(size.width * 0.15f, size.height * 0.72f),
+                        )
+                    }
+
+                    AkVisualStyle.CHATGPT -> {
+                        // ChatGPT 极净无干扰背景，仅在右上角留一缕极克制的翡翠微光
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF10A37F).copy(alpha = if (light) 0.08f else 0.14f), Color.Transparent),
+                                center = Offset(size.width * 0.86f, size.height * 0.12f),
+                                radius = size.width * 0.60f,
+                            ),
+                            radius = size.width * 0.60f,
+                            center = Offset(size.width * 0.86f, size.height * 0.12f),
+                        )
+                    }
+
+                    AkVisualStyle.CLAUDE -> {
+                        // Claude 暖阳羊皮纸柔和暖光，温润人文感
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFFD97757).copy(alpha = if (light) 0.11f else 0.22f), Color.Transparent),
+                                center = Offset(size.width * 0.85f, size.height * 0.16f),
+                                radius = size.width * 0.74f,
+                            ),
+                            radius = size.width * 0.74f,
+                            center = Offset(size.width * 0.85f, size.height * 0.16f),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFFE9B384).copy(alpha = if (light) 0.14f else 0.16f), Color.Transparent),
+                                center = Offset(size.width * 0.14f, size.height * 0.74f),
+                                radius = size.width * 0.68f,
+                            ),
+                            radius = size.width * 0.68f,
+                            center = Offset(size.width * 0.14f, size.height * 0.74f),
+                        )
+                    }
+
+                    AkVisualStyle.QWEN -> {
+                        // Qwen 通义电光紫蓝穹顶渐变
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = if (light) {
+                                    listOf(Color(0xFFF4F3FF), Color(0xFFF6F2FF), Color(0xFFF1F7FF))
+                                } else {
+                                    listOf(Color(0xFF141236), Color(0xFF1E1A52), Color(0xFF13204C))
+                                },
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            ),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF615CED).copy(alpha = if (light) 0.16f else 0.34f), Color.Transparent),
+                                center = Offset(size.width * 0.84f, size.height * 0.15f),
+                                radius = size.width * 0.75f,
+                            ),
+                            radius = size.width * 0.75f,
+                            center = Offset(size.width * 0.84f, size.height * 0.15f),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF9E6BFF).copy(alpha = if (light) 0.13f else 0.26f), Color.Transparent),
+                                center = Offset(size.width * 0.16f, size.height * 0.68f),
+                                radius = size.width * 0.66f,
+                            ),
+                            radius = size.width * 0.66f,
+                            center = Offset(size.width * 0.16f, size.height * 0.68f),
+                        )
+                    }
+
+                    AkVisualStyle.ARKNIGHTS -> {
+                        val step = 44.dp.toPx()
+                        val lineColor = Ak.gridLine
+                        var x = 0f
+                        while (x <= size.width) {
+                            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1f)
+                            x += step
+                        }
+                        var y = 0f
+                        while (y <= size.height) {
+                            drawLine(lineColor, Offset(0f, y), Offset(size.width, y), 1f)
+                            y += step
+                        }
+                        val band = Path().apply {
+                            moveTo(size.width * 0.72f, 0f)
+                            lineTo(size.width, 0f)
+                            lineTo(size.width, size.height * 0.16f)
+                            close()
+                        }
+                        drawPath(band, Ak.accentGlow)
+                    }
                 }
-                var y = 0f
-                while (y <= size.height) {
-                    drawLine(lineColor, Offset(0f, y), Offset(size.width, y), 1f)
-                    y += step
-                }
-                // 右上角一道警戒色斜带
-                val band = Path().apply {
-                    moveTo(size.width * 0.72f, 0f)
-                    lineTo(size.width, 0f)
-                    lineTo(size.width, size.height * 0.16f)
-                    close()
-                }
-                drawPath(band, Ak.accentGlow)
             },
     ) {
         content()
@@ -594,17 +1120,20 @@ fun AkProgress(
     color: Color = Ak.accent,
     trackColor: Color = Ak.Line,
 ) {
+    val shape = if (Ak.isBrandStyle) RoundedCornerShape(4.dp) else RoundedCornerShape(0.dp)
     Box(
         modifier
             .fillMaxWidth()
             .height(6.dp)
+            .clip(shape)
             .background(trackColor),
     ) {
         Box(
             Modifier
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
                 .height(6.dp)
-                .background(color),
+                .clip(shape)
+                .background(if (Ak.isBrandStyle && color == Ak.accent) Ak.accentBrush else SolidColor(color)),
         )
     }
 }

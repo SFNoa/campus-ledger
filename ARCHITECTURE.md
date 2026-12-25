@@ -1,6 +1,6 @@
 # EcardLedger（我的账本）架构文档
 
-> 最后更新：2026-12-09  
+> 最后更新：2026-12-25  
 > 适用范围：`EcardLedger/` Android 客户端（包名 `com.morchid.ecardledger`）
 
 ---
@@ -87,7 +87,8 @@ flowchart TB
 - **`BackupManager.kt`**：UTF-8 BOM 标准 CSV 导出 + `.ecardbak` 口令加密全量备份/恢复（PBKDF2-HMAC-SHA256 120,000 轮 + AES-256-GCM + AAD 完整性校验），支持 `MERGE` 与 `REPLACE` 两种原子还原模式，通过严格白名单过滤敏感凭据与日志。
 - **`AmountExpression.kt`**：离线四则算式解析器（支持 `+ - * /` 及全角 `× ÷`，供手动记一笔、详情编辑与待确认批处理共用）。
 - **`Model.kt`**：核心模型 `Account`、`AccountType`、`EntrySource`、`LedgerEntry`（含 `tags`）、`LocalAccount`、`NotificationLogEntry`、`AutoCategory`、`EntryTags`。
-- **`CredentialStore.kt` & `LocalAuth.kt`**：Keystore AES-256-GCM 加密存储校园卡凭据及 `WebSession(token, cookieHeader, userAgent)`；PBKDF2-HMAC-SHA256 派生本机锁屏口令哈希（固定耗时校验防用户名枚举）。
+- **`CredentialStore.kt` & `LocalAuth.kt`**：Keystore AES-256-GCM 加密存储校园卡凭据、`WebSession(token, cookieHeader, userAgent)` 以及按服务商 ID 独立隔离的 BYOK 大模型 API Key；PBKDF2-HMAC-SHA256 派生本机锁屏口令哈希（固定耗时校验防用户名枚举）。
+- **`GeminiClient.kt` & `GeminiAssistant.kt`**：零新增依赖的双协议多模型 AI 引擎（支持 Google Gemini Interactions API v1 强制 `store=false` 与 DeepSeek / 通义千问 / Kimi / 智谱 GLM / OpenAI 兼容 Chat Completions 协议，带 HTTP 400 自动降级重试与平衡括号 JSON 提取），提供一句话/小票多模态记账解析、自定义时间段+按账户脱敏消费洞察与防幻觉金额转「分」校验。
 - **`EcardApi.kt` & `HttpClient.kt` & `AesPwd.kt` & `WebSessionBridge.kt`**：金智 CAS + 新中新一卡通协议实现；跨 Host 3xx 重定向剥离敏感头；深挖流水地点/终端/钱包与 `CardInfo.pendingBalanceCents`；提供轻量 `probeSchool` 连通性探测。
 - **`school/`**：`SchoolProfile` / `SchoolRegistry` / `SchoolProfileCodec`（内置 7 所金智 CAS + 新中新高校，其中 `CSU` 标记 `verified = true`，其余 6 所为标准模板；支持用户自定义高校与 JSON 导入导出）、`CampusCardProvider`、`SchoolTime`。
 - **`BillFileReader.kt` & `BillImporter.kt` & `XlsxReader.kt`**：支持微信/支付宝 CSV（UTF-8 BOM / GBK 回退）、XLSX 与加密 ZIP，按列名动态映射表头。
@@ -107,7 +108,8 @@ flowchart TB
 ### 3.4 `ui/` 界面与交互层
 - **`MainActivity.kt`**：单 Activity + 返回栈 + 180ms `AnimatedContent` 二级页侧滑过渡；底部四标签 `HorizontalPager`（流水 / 资产 / 统计 / 我的，默认资产页）+ 随手势 1:1 跟随的底栏顶线；`AkToastBanner` 底部非打断式自动消退轻提示；`WindowCompat` 联动深浅底色状态栏/导航栏图标；`ON_RESUME` 刷新与桌面快捷方式/外部账单锁屏守卫。
 - **`LedgerViewModel.kt`**：单一 `StateFlow<UiState>` 驱动全应用；`refresh()` 将全部重型 SQLite 查询迁至 `Dispatchers.IO`（带单调序号防乱序与高频合并，`StateFlow.update` 精准合并派生字段）。
-- **`AkDesign.kt` & `Theme.kt`**：明日方舟风格设计系统，4 底色（`AkBase`）× 6 主题色（`AkAccent`），就地无闪烁换肤；显式配置全套 M3 `surfaceContainer*` 与 `surfaceTint = Transparent` 消除默认淡紫叠色；提供 `AkPanel`、`AkTopBar`、`AkToastBanner`、`AkAmount`（内置 `tnum` 等宽数字对齐）。
+- **`AkDesign.kt` & `Theme.kt` & `AiBrandArt.kt`**：默认明日方舟风格 + **五大 AI 品牌视觉主题套装**（`Gemini 星辉` / `DeepSeek 鲸蓝` / `ChatGPT 极简` / `Claude 暖陶` / `Qwen 紫穹`），7 底色 × 11 主题色就地无闪烁换肤；提供矢量品牌徽记（`BrandEmblem`）与零体积程序化矢量头图（`BrandHeroArt` + `HeroBanner` `BlendMode.DstIn` Alpha 羽化溶解）；显式配置全套 M3 `surfaceContainer*` 与 `surfaceTint = Transparent`。
+- **`AiEntryScreen.kt`**：双模式 AI 助手二级页（`智能记账` 支持一句话多笔解析、小票识图与入账前就地微调；`时段账单分析` 支持快捷/自定义起止日期、按账户筛选、自由提问与一键复制报告）。
 - **核心页面与工具**：
   - `AssetScreen.kt`：顶部轮换图、总资产悬浮置顶栏（含一键 `¥ ****` 隐私掩码）、可点编辑的今日收支明细、每日/月度预算卡、今日分类占比、可点直达流水的账户明细；
   - `LedgerScreen.kt`：下拉刷新校园卡、日/月/年任意历史跨度日期条、关键词/分类/`#标签`/方向多维筛选、待确认连续批处理入口、批量删除、下滑浮现一键回顶按钮；

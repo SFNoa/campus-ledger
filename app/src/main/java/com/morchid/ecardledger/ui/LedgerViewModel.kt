@@ -20,6 +20,8 @@ import com.morchid.ecardledger.data.AuthException
 import com.morchid.ecardledger.data.BackupManager
 import com.morchid.ecardledger.data.BillFileReader
 import com.morchid.ecardledger.data.BillImporter
+import com.morchid.ecardledger.data.GeminiAssistant
+import com.morchid.ecardledger.data.GeminiClient
 import com.morchid.ecardledger.data.ImageStore
 import com.morchid.ecardledger.data.CaptchaRequiredException
 import com.morchid.ecardledger.data.CardInfo
@@ -197,6 +199,28 @@ data class UiState(
     val backupBusy: Boolean = false,
     /** 自定义账户的附加银行/尾号匹配规则（accountId → 规则文本） */
     val accountMatchRules: Map<String, String> = emptyMap(),
+
+    // ------------------------------------------------ 多模型 AI 助手（纯可选 BYOK）
+    val geminiConfigured: Boolean = false,
+    val geminiKeyMasked: String = "",
+    val configuredAiProviders: Set<String> = emptySet(),
+    val geminiProviderId: String = GeminiClient.DEFAULT_PROVIDER_ID,
+    val geminiProtocol: GeminiClient.ApiProtocol = GeminiClient.ApiProtocol.GEMINI_INTERACTIONS,
+    val geminiModel: String = GeminiClient.DEFAULT_MODEL,
+    val geminiBaseUrl: String = GeminiClient.DEFAULT_BASE_URL,
+    val geminiTesting: Boolean = false,
+    val geminiTestResult: String? = null,
+    val aiParsing: Boolean = false,
+    val aiParsedEntries: List<GeminiAssistant.AiParsedEntry> = emptyList(),
+    val aiParseError: String? = null,
+    val aiInsightLoading: Boolean = false,
+    val aiInsightPeriodKey: String = "",
+    val aiInsight: GeminiAssistant.SpendingInsight? = null,
+    val aiInsightError: String? = null,
+    val aiRangeLoading: Boolean = false,
+    val aiRangeLabel: String = "",
+    val aiRangeInsight: GeminiAssistant.SpendingInsight? = null,
+    val aiRangeError: String? = null,
 ) {
 
     /**
@@ -237,6 +261,8 @@ data class UiState(
 class LedgerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = LedgerRepository(app)
+    private val geminiClient = GeminiClient()
+    private val geminiAssistant = GeminiAssistant(geminiClient)
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -551,6 +577,13 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
         val availableSchools: List<SchoolProfile>,
         val cardStatus: LedgerRepository.CardStatusSummary,
         val accountMatchRules: Map<String, String>,
+        val geminiConfigured: Boolean,
+        val geminiKeyMasked: String,
+        val configuredAiProviders: Set<String>,
+        val geminiProviderId: String,
+        val geminiProtocol: GeminiClient.ApiProtocol,
+        val geminiModel: String,
+        val geminiBaseUrl: String,
     )
 
     private fun loadRefreshSnapshot(): RefreshSnapshot {
@@ -609,6 +642,13 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             availableSchools = repo.allSchools(),
             cardStatus = repo.lastCardStatus(),
             accountMatchRules = repo.accountMatchRules(),
+            geminiConfigured = repo.hasGeminiApiKey(),
+            geminiKeyMasked = repo.maskedGeminiApiKey(),
+            configuredAiProviders = repo.configuredAiProviders(),
+            geminiProviderId = repo.geminiProviderId(),
+            geminiProtocol = repo.geminiProtocol(),
+            geminiModel = repo.geminiModel(),
+            geminiBaseUrl = repo.geminiBaseUrl(),
         )
     }
 
@@ -662,6 +702,13 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
                 availableSchools = snap.availableSchools,
                 cardStatus = snap.cardStatus,
                 accountMatchRules = snap.accountMatchRules,
+                geminiConfigured = snap.geminiConfigured,
+                geminiKeyMasked = snap.geminiKeyMasked,
+                configuredAiProviders = snap.configuredAiProviders,
+                geminiProviderId = snap.geminiProviderId,
+                geminiProtocol = snap.geminiProtocol,
+                geminiModel = snap.geminiModel,
+                geminiBaseUrl = snap.geminiBaseUrl,
             )
         }
     }
@@ -1067,6 +1114,48 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             }
             refresh()
             _state.update { it.copy(message = "轮换图已恢复成预置的两张") }
+        }
+    }
+
+    /** 一键切换到 Gemini 星辉极光美术风格（星云底色 + 星辉渐变主题色 + 极光星云顶图） */
+    fun applyGeminiArtTheme() = applyBrandTheme(BrandThemePreset.GEMINI)
+
+    /** 一键切换到指定 AI 品牌主题套装（底色 + 主题色 + 专属矢量头图） */
+    fun applyBrandTheme(preset: BrandThemePreset) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repo.setThemeBase(preset.base.name)
+                repo.setThemeAccent(preset.accent.name)
+                repo.setSingleHeroImage(preset.heroRef)
+            }
+            refresh()
+            _state.update {
+                it.copy(
+                    themeBase = preset.base.name,
+                    themeAccent = preset.accent.name,
+                    message = "已切换为「${preset.label}」主题风格",
+                )
+            }
+        }
+    }
+
+    /** 一键恢复默认方舟风（半透明底色 + 水色主题色 + 默认两张风景头图） */
+    fun resetDefaultTheme() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repo.setThemeBase(AkBase.FROST.name)
+                repo.setThemeAccent(AkAccent.AQUA.name)
+                repo.resetHeroImages()
+                pruneOrphanImages()
+            }
+            refresh()
+            _state.update {
+                it.copy(
+                    themeBase = AkBase.FROST.name,
+                    themeAccent = AkAccent.AQUA.name,
+                    message = "已恢复默认方舟水色风格",
+                )
+            }
         }
     }
 
@@ -1966,6 +2055,410 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             accounts = repo.accounts(),
             message = "已解除校园卡绑定。已经同步进来的记录都还在，随时可以重新绑定。",
         )
+    }
+
+    // ---------------------------------------------------------------- 多模型 AI 助手（可选 BYOK）
+
+    fun saveGeminiConfig(
+        apiKeyInput: String,
+        model: String,
+        baseUrl: String,
+        providerId: String = _state.value.geminiProviderId,
+        protocol: GeminiClient.ApiProtocol = _state.value.geminiProtocol,
+    ) {
+        val cleanUrl = GeminiClient.normalizeBaseUrl(baseUrl, protocol)
+        if (cleanUrl == null) {
+            _state.update { it.copy(error = "接口地址必须以 https:// 开头，例如 https://api.deepseek.com") }
+            return
+        }
+        val cleanModel = model.trim()
+        if (cleanModel.isEmpty()) {
+            _state.update { it.copy(error = "请填写模型名称（例如 gemini-helium / deepseek-chat / qwen-plus）") }
+            return
+        }
+        val trimmedKey = apiKeyInput.trim()
+        if (trimmedKey.isNotEmpty()) {
+            val saved = repo.saveGeminiApiKey(trimmedKey, providerId)
+            if (!saved) {
+                _state.update { it.copy(error = "保存 API Key 失败（系统密钥库不可用）") }
+                return
+            }
+        } else if (!repo.hasGeminiApiKey(providerId)) {
+            val label = GeminiClient.presetById(providerId).label
+            _state.update { it.copy(error = "尚未为「$label」保存过 API Key，请先填写密钥") }
+            return
+        }
+        repo.setGeminiProviderId(providerId)
+        repo.setGeminiProtocol(protocol)
+        repo.setGeminiModel(cleanModel)
+        repo.setGeminiBaseUrl(cleanUrl, protocol)
+        refresh()
+        val presetLabel = GeminiClient.presetById(providerId).label
+        _state.update {
+            it.copy(
+                geminiTestResult = null,
+                error = null,
+                message = "已加密保存 AI 配置（$presetLabel · $cleanModel）",
+            )
+        }
+    }
+
+    fun clearGeminiApiKey(providerId: String = _state.value.geminiProviderId) {
+        val label = GeminiClient.presetById(providerId).label
+        repo.clearGeminiApiKey(providerId)
+        refresh()
+        _state.update {
+            it.copy(
+                geminiTestResult = null,
+                aiParsedEntries = emptyList(),
+                aiParseError = null,
+                aiInsight = null,
+                aiInsightError = null,
+                message = "已清除「$label」本地保存的 API Key",
+            )
+        }
+    }
+
+    fun testGeminiConnection() {
+        val apiKey = repo.loadGeminiApiKey()
+        if (apiKey.isNullOrBlank()) {
+            _state.update { it.copy(geminiTestResult = "尚未配置 API Key，请先保存密钥") }
+            return
+        }
+        val protocol = repo.geminiProtocol()
+        val model = repo.geminiModel()
+        val baseUrl = repo.geminiBaseUrl()
+        _state.update { it.copy(geminiTesting = true, geminiTestResult = null, error = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    geminiClient.testConnection(
+                        apiKey = apiKey,
+                        model = model,
+                        baseUrl = baseUrl,
+                        protocol = protocol,
+                    )
+                }
+            }
+            _state.update { current ->
+                result.fold(
+                    onSuccess = {
+                        val suffix = if (protocol == GeminiClient.ApiProtocol.GEMINI_INTERACTIONS) {
+                            "（已启用 store=false 隐私模式）"
+                        } else {
+                            "（${protocol.label}）"
+                        }
+                        current.copy(
+                            geminiTesting = false,
+                            geminiTestResult = "连接成功：$model 可用$suffix",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            geminiTesting = false,
+                            geminiTestResult = "连接失败：${err.message ?: "网络异常"}",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun parseWithGemini(userText: String, imageUri: android.net.Uri?) {
+        val apiKey = repo.loadGeminiApiKey()
+        if (apiKey.isNullOrBlank()) {
+            _state.update { it.copy(aiParseError = "请先在「我的 → AI 记账助手」配置 API Key") }
+            return
+        }
+        if (userText.isBlank() && imageUri == null) {
+            _state.update { it.copy(aiParseError = "请输入消费描述，或选择一张小票/账单截图") }
+            return
+        }
+        val snapshot = _state.value
+        val protocol = repo.geminiProtocol()
+        val model = repo.geminiModel()
+        val baseUrl = repo.geminiBaseUrl()
+        _state.update {
+            it.copy(
+                aiParsing = true,
+                aiParseError = null,
+                aiParsedEntries = emptyList(),
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val base64Image = imageUri?.let { uri ->
+                        ImageStore.encodeUriToJpegBase64(getApplication(), uri)
+                            ?: throw GeminiClient.GeminiException("无法读取所选图片，请换一张小票或截图")
+                    }
+                    geminiAssistant.parseQuickEntries(
+                        apiKey = apiKey,
+                        model = model,
+                        baseUrl = baseUrl,
+                        userText = userText,
+                        imageJpegBase64 = base64Image,
+                        accounts = snapshot.accounts,
+                        customCategories = snapshot.customCategories,
+                        availableTags = snapshot.userTags,
+                        timeZoneId = snapshot.schoolTimeZoneId,
+                        protocol = protocol,
+                    )
+                }
+            }
+            _state.update { current ->
+                result.fold(
+                    onSuccess = { parsed ->
+                        current.copy(
+                            aiParsing = false,
+                            aiParsedEntries = parsed,
+                            aiParseError = if (parsed.isEmpty()) "未识别出有效收支金额，可补充具体金额后重试" else null,
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            aiParsing = false,
+                            aiParseError = err.message ?: "AI 解析失败，请稍后重试",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun saveAiParsedEntries(selected: List<GeminiAssistant.AiParsedEntry>) {
+        if (selected.isEmpty()) {
+            _state.update { it.copy(aiParseError = "请至少勾选 1 条识别结果") }
+            return
+        }
+        val defaultAccountId = _state.value.accounts.firstOrNull { it.enabled }?.id ?: repo.campusAccountId()
+        var savedCount = 0
+        selected.forEach { item ->
+            if (item.amountCents <= 0L) return@forEach
+            item.tags.forEach { repo.addUserTag(it) }
+            val targetAccount = item.accountId ?: defaultAccountId
+            val noteText = if (item.note.isBlank()) "AI 智能记账" else "${item.note} · AI 记账"
+            repo.addManualEntry(
+                amountCents = item.amountCents,
+                isIncome = item.isIncome,
+                merchant = item.merchant,
+                category = item.category,
+                note = noteText,
+                epochMillis = item.epochMillis,
+                accountId = targetAccount,
+                tags = item.tags,
+            )
+            savedCount++
+        }
+        refresh()
+        _state.update {
+            it.copy(
+                aiParsedEntries = emptyList(),
+                aiParseError = null,
+                message = "已保存 $savedCount 笔 AI 识别账目",
+            )
+        }
+    }
+
+    fun clearAiParseState() {
+        _state.update { it.copy(aiParsing = false, aiParsedEntries = emptyList(), aiParseError = null) }
+    }
+
+    fun analyzeStatsWithGemini(
+        periodKey: String,
+        isMonthly: Boolean,
+        periodEntries: List<LedgerEntry>,
+    ) {
+        val apiKey = repo.loadGeminiApiKey()
+        if (apiKey.isNullOrBlank()) {
+            _state.update {
+                it.copy(
+                    aiInsightPeriodKey = periodKey,
+                    aiInsightError = "请先在「我的 → AI 记账助手」配置 API Key",
+                )
+            }
+            return
+        }
+        val current = _state.value
+        val budgetLabel = when {
+            isMonthly && current.budgetPeriod == LedgerRepository.BudgetPeriod.MONTHLY &&
+                current.monthlyBudgetSavedCents > 0L ->
+                "月度预算 ¥${"%.2f".format(current.monthlyBudgetSavedCents / 100.0)}"
+            current.today.budgetCents > 0L ->
+                "每日参考预算 ¥${"%.2f".format(current.today.budgetCents / 100.0)}"
+            else -> null
+        }
+        val protocol = repo.geminiProtocol()
+        val model = repo.geminiModel()
+        val baseUrl = repo.geminiBaseUrl()
+        _state.update {
+            it.copy(
+                aiInsightLoading = true,
+                aiInsightPeriodKey = periodKey,
+                aiInsightError = null,
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val digest = GeminiAssistant.buildStatsDigest(
+                        periodLabel = periodKey,
+                        isMonthly = isMonthly,
+                        periodEntries = periodEntries,
+                        allEntries = current.entries,
+                        budgetLabel = budgetLabel,
+                        timeZoneId = current.schoolTimeZoneId,
+                    )
+                    geminiAssistant.analyzeSpending(
+                        apiKey = apiKey,
+                        model = model,
+                        baseUrl = baseUrl,
+                        digest = digest,
+                        protocol = protocol,
+                    )
+                }
+            }
+            _state.update { stateNow ->
+                result.fold(
+                    onSuccess = { insight ->
+                        stateNow.copy(
+                            aiInsightLoading = false,
+                            aiInsightPeriodKey = periodKey,
+                            aiInsight = insight,
+                            aiInsightError = null,
+                        )
+                    },
+                    onFailure = { err ->
+                        stateNow.copy(
+                            aiInsightLoading = false,
+                            aiInsightPeriodKey = periodKey,
+                            aiInsightError = err.message ?: "生成 AI 洞察失败，请稍后重试",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun clearAiInsight() {
+        _state.update { it.copy(aiInsight = null, aiInsightError = null, aiInsightPeriodKey = "") }
+    }
+
+    /** 分析任意自定义起止日期范围内的已有账单（支持按账户过滤及附加用户自定义关注问题） */
+    fun analyzeRangeWithGemini(
+        startDate: String,
+        endDate: String,
+        customQuestion: String = "",
+        accountId: String? = null,
+    ) {
+        val apiKey = repo.loadGeminiApiKey()
+        if (apiKey.isNullOrBlank()) {
+            _state.update {
+                it.copy(aiRangeError = "请先在「我的 → AI 记账助手」配置大模型 API Key")
+            }
+            return
+        }
+        val current = _state.value
+        val rangedAll = GeminiAssistant.filterEntriesByDateRange(
+            entries = current.entries,
+            startDate = startDate,
+            endDate = endDate,
+            timeZoneId = current.schoolTimeZoneId,
+        )
+        if (rangedAll == null) {
+            _state.update {
+                it.copy(aiRangeError = "日期格式不正确或开始日期晚于结束日期（请使用 yyyy-MM-dd）")
+            }
+            return
+        }
+        val ranged = if (accountId.isNullOrBlank()) {
+            rangedAll
+        } else {
+            rangedAll.filter { it.accountId == accountId }
+        }
+        val accountSuffix = accountId?.let { id ->
+            current.accountOf(id)?.name?.let { " · $it" }
+        }.orEmpty()
+        val validCount = ranged.count {
+            !it.isTransfer && it.kind != LedgerRepository.KIND_NEEDS_REVIEW && it.amountCents > 0L
+        }
+        if (validCount == 0) {
+            _state.update {
+                it.copy(aiRangeError = "所选范围（$startDate ~ $endDate$accountSuffix）内没有有效收支记录")
+            }
+            return
+        }
+
+        val label = "$startDate ~ $endDate$accountSuffix"
+        val budgetLabel = when {
+            current.budgetPeriod == LedgerRepository.BudgetPeriod.MONTHLY &&
+                current.monthlyBudgetSavedCents > 0L ->
+                "月度预算参考 ¥${"%.2f".format(current.monthlyBudgetSavedCents / 100.0)}"
+            current.today.budgetCents > 0L ->
+                "每日预算参考 ¥${"%.2f".format(current.today.budgetCents / 100.0)}"
+            else -> null
+        }
+        val protocol = repo.geminiProtocol()
+        val model = repo.geminiModel()
+        val baseUrl = repo.geminiBaseUrl()
+        _state.update {
+            it.copy(
+                aiRangeLoading = true,
+                aiRangeLabel = label,
+                aiRangeError = null,
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val digest = GeminiAssistant.buildStatsDigest(
+                        periodLabel = label,
+                        isMonthly = false,
+                        periodEntries = ranged,
+                        allEntries = current.entries,
+                        budgetLabel = budgetLabel,
+                        timeZoneId = current.schoolTimeZoneId,
+                    )
+                    geminiAssistant.analyzeSpending(
+                        apiKey = apiKey,
+                        model = model,
+                        baseUrl = baseUrl,
+                        digest = digest,
+                        protocol = protocol,
+                        customQuestion = customQuestion,
+                    )
+                }
+            }
+            _state.update { stateNow ->
+                result.fold(
+                    onSuccess = { insight ->
+                        stateNow.copy(
+                            aiRangeLoading = false,
+                            aiRangeLabel = label,
+                            aiRangeInsight = insight,
+                            aiRangeError = null,
+                        )
+                    },
+                    onFailure = { err ->
+                        stateNow.copy(
+                            aiRangeLoading = false,
+                            aiRangeLabel = label,
+                            aiRangeError = err.message ?: "生成时段账单分析失败，请稍后重试",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun clearAiRangeState() {
+        _state.update {
+            it.copy(aiRangeLoading = false, aiRangeInsight = null, aiRangeError = null, aiRangeLabel = "")
+        }
+    }
+
+    fun notifyCopied(label: String) {
+        _state.update { it.copy(message = "已复制$label") }
     }
 
     fun consumeMessage() {

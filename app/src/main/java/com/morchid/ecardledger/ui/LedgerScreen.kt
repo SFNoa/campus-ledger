@@ -27,7 +27,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
@@ -838,6 +841,12 @@ fun LedgerScreen(
             availableTags = allAvailableTags,
             onAddCustomCategory = actions.onAddCustomCategory,
             onAddUserTag = actions.onAddUserTag,
+            onOpenAiEntry = actions.onOpenAiEntry?.let { fn ->
+                {
+                    showAdd = false
+                    fn()
+                }
+            },
             onDismiss = { showAdd = false },
             onConfirm = { amount, income, merchant, category, note, accountId ->
                 actions.onAddManual(amount, income, merchant, category, note, accountId)
@@ -865,17 +874,20 @@ fun LedgerScreen(
     }
 }
 
-/** 资产页与流水页共用的方舟风格悬浮「+ 记一笔」按钮 */
+/** 资产页与流水页共用的悬浮「+ 记一笔」按钮（AI 品牌风格下自动切换为圆角渐变 + 品牌角标） */
 @Composable
 internal fun AkQuickAddFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val brand = Ak.isBrandStyle
+    val shape = if (brand) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp)
     Box(
         modifier
             .size(50.dp)
-            .background(Ak.accent)
+            .clip(shape)
+            .background(Ak.accentBrush)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -885,6 +897,16 @@ internal fun AkQuickAddFab(
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
         )
+        if (brand) {
+            BrandEmblem(
+                style = Ak.visualStyle,
+                size = 10.dp,
+                brush = androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.9f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp),
+            )
+        }
     }
 }
 
