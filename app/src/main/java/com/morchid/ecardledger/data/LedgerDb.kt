@@ -294,6 +294,12 @@ class LedgerDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_V
         return rowId != -1L
     }
 
+    /** 撤回删除：在单事务内移除墓碑并重新写回被删账目 */
+    fun restoreDeletedEntry(entry: LedgerEntry): Boolean = inTransaction {
+        writableDatabase.delete("deleted_orders", "order_id = ?", arrayOf(entry.orderId))
+        insert(entry)
+    }
+
     fun updateCategory(orderId: String, category: String) {
         writableDatabase.update(
             "entries", ContentValues().apply { put("category", category) },

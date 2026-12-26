@@ -730,6 +730,15 @@ class LedgerRepository(context: Context) {
      */
     fun deleteEntry(orderId: String) = db.delete(orderId)
 
+    /** 撤回删除：移除墓碑并原样写回被删账目 */
+    fun restoreDeletedEntry(entry: LedgerEntry): Boolean {
+        val restored = db.restoreDeletedEntry(entry)
+        if (restored) {
+            AccessibilityState.notifyLedgerChanged()
+        }
+        return restored
+    }
+
     /**
      * 批量删除（待确认的旧消息一次清掉）。
      * 每条都会留墓碑 —— 否则重复通知或者下一次同步会把它们又插回来。

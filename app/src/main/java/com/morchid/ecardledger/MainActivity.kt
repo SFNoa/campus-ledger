@@ -2,6 +2,7 @@ package com.morchid.ecardledger
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -67,8 +68,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.morchid.ecardledger.accessibility.AccessibilityState
 import com.morchid.ecardledger.data.LedgerEntry
 import com.morchid.ecardledger.data.LedgerRepository
+import com.morchid.ecardledger.widget.LedgerWidgetProvider
 import com.morchid.ecardledger.ui.AddEntryDialog
 import com.morchid.ecardledger.ui.Ak
 import com.morchid.ecardledger.ui.AkAccent
@@ -126,7 +129,10 @@ private sealed interface Screen {
     data object CampusBind : Screen
 
     /** AI 助手（智能记账 / 时段账单分析，纯可选 BYOK） */
-    data class AiEntry(val initialTab: AiAssistantTab = AiAssistantTab.QUICK_ENTRY) : Screen
+    data class AiEntry(
+        val initialTab: AiAssistantTab = AiAssistantTab.QUICK_ENTRY,
+        val initialImageUri: String? = null,
+    ) : Screen
 }
 
 /**
@@ -144,36 +150,50 @@ private sealed interface Screen {
 class MainActivity : ComponentActivity() {
 
     /** 从外部邮件/文件管理器「打开方式 / 分享」传入的账单 URI；必须等本机账号解锁后再消费 */
-    private var incomingUri by mutableStateOf<android.net.Uri?>(null)
+    private var incomingUri by mutableStateOf<Uri?>(null)
 
-    /** 桌面长按 App Shortcut「快速记一笔」触发标记；同样需等本机账号解锁后再弹出 */
+    /** 桌面长按 App Shortcut 或小组件「快速记一笔」触发标记；同样需等本机账号解锁后再弹出 */
     private var pendingQuickAdd by mutableStateOf(false)
+
+    /** 桌面长按 App Shortcut 或小组件「AI 记一笔」触发标记；同样需等本机账号解锁后再打开 */
+    private var pendingAiQuickAdd by mutableStateOf(false)
+
+    // 系统分享（ACTION_SEND 图片 MIME 类型）传入的小票/支付截图 URI；必须等本机账号解锁后再消费
+    private var pendingAiImageUri by mutableStateOf<Uri?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        incomingFileUri(intent)?.let { incomingUri = it }
-        if (isQuickAddIntent(intent)) pendingQuickAdd = true
+        handleIncomingIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 全面屏：内容画到屏幕边缘，insets 由各页自己留（顶部风景图因此能顶到状态栏下面）
         enableEdgeToEdge()
-        // 从邮件附件 / 文件管理器点「用我的账本打开」进来的账单
-        incomingUri = incomingFileUri(intent)
-        if (isQuickAddIntent(intent)) pendingQuickAdd = true
+        // 后台通知/无障碍静默记账写库后自动刷新桌面小组件
+        AccessibilityState.registerExternalListener {
+            LedgerWidgetProvider.requestUpdate(applicationContext)
+        }
+        // 从邮件附件 / 文件管理器打开账单、系统分享截图、或桌面快捷方式/小组件启动
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
 
         setContent {
             // ViewModel 必须**在主题之前**取：主题色存在状态里，主题得按它来渲染
             val viewModel: LedgerViewModel = viewModel()
             val state by viewModel.state.collectAsStateWithLifecycle()
 
-            // 从微信/支付宝付完款切回本 App 时立刻刷新列表与余额，不必手动同步或重启
+            // 从微信/支付宝付完款切回本 App 时立刻刷新列表与余额；退到桌面时同步刷新桌面小组件
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh()
+                    when (event) {
+                        Lifecycle.Event.ON_RESUME -> viewModel.refresh()
+                        Lifecycle.Event.ON_STOP -> LedgerWidgetProvider.requestUpdate(applicationContext)
+                        else -> Unit
+                    }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -241,6 +261,50 @@ class MainActivity : ComponentActivity() {
                             incomingUri = null
                             if (stack.last() != Screen.Import) push(Screen.Import)
                             viewModel.importBill(pendingExternal)
+                        }
+                    }
+
+                    // 桌面快捷方式 / 小组件「AI 记一笔」及系统分享截图（ACTION_SEND image/*）：
+                    // 同样必须等本机密码锁解锁与首次权限引导完成后再打开 AI 助手
+                    val pendingSharedImage = pendingAiImageUri
+                    val pendingAiEntry = pendingAiQuickAdd
+                    LaunchedEffect(
+                        pendingSharedImage,
+                        pendingAiEntry,
+                        state.unlocked,
+                        state.permissionsOnboarded,
+                    ) {
+                        if (!state.unlocked || !state.permissionsOnboarded) return@LaunchedEffect
+                        when {
+                            pendingSharedImage != null -> {
+                                pendingAiImageUri = null
+                                pendingAiQuickAdd = false
+                                viewModel.clearAiParseState()
+                                val target = Screen.AiEntry(
+                                    initialTab = AiAssistantTab.QUICK_ENTRY,
+                                    initialImageUri = pendingSharedImage.toString(),
+                                )
+                                if (stack.last() is Screen.AiEntry) {
+                                    stack[stack.lastIndex] = target
+                                } else {
+                                    push(target)
+                                }
+                            }
+                            pendingAiEntry -> {
+                                pendingAiQuickAdd = false
+                                val target = Screen.AiEntry(initialTab = AiAssistantTab.QUICK_ENTRY)
+                                if (stack.last() !is Screen.AiEntry) {
+                                    push(target)
+                                }
+                            }
+                        }
+                    }
+
+                    // 从桌面点「+ 记一笔」时若当前停留在二级页，先退回主界面以便立刻弹出快速记账框
+                    LaunchedEffect(pendingQuickAdd, state.unlocked, state.permissionsOnboarded) {
+                        if (pendingQuickAdd && state.unlocked && state.permissionsOnboarded && stack.size > 1) {
+                            navForward = false
+                            while (stack.size > 1) stack.removeAt(stack.lastIndex)
                         }
                     }
 
@@ -359,7 +423,9 @@ class MainActivity : ComponentActivity() {
                                 onToggleChannel = viewModel::setChannelEnabled,
                                 onSetBalance = viewModel::setAccountBalance,
                                 onAddCustomAccount = { name, bal -> viewModel.addCustomAccount(name, bal) },
-                                onAddCustomAccountWithRule = viewModel::addCustomAccount,
+                                onAddCustomAccountWithRule = { name, bal, rule ->
+                                    viewModel.addCustomAccount(name, bal, rule)
+                                },
                                 onSetAccountMatchRule = viewModel::setAccountMatchRule,
                                 onRerouteHistoryByPaymentMethod = viewModel::rerouteHistoryByPaymentMethod,
                                 onRenameCustomAccount = viewModel::renameCustomAccount,
@@ -464,6 +530,7 @@ class MainActivity : ComponentActivity() {
                                 pop()
                             },
                             initialTab = screen.initialTab,
+                            initialImageUri = screen.initialImageUri,
                         )
                     }
                     }
@@ -488,16 +555,44 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    /**
-     * 从「打开方式 / 分享」进来的账单文件 uri。
-     * 支持 ACTION_VIEW 的 intent.data，以及 ACTION_SEND 的 EXTRA_STREAM。
-     */
-    private fun incomingFileUri(intent: Intent?): android.net.Uri? {
+    private fun handleIncomingIntent(intent: Intent?) {
+        incomingAiImageUri(intent)?.let { pendingAiImageUri = it }
+        incomingFileUri(intent)?.let { incomingUri = it }
+        if (isQuickAddIntent(intent)) pendingQuickAdd = true
+        if (isAiQuickAddIntent(intent)) pendingAiQuickAdd = true
+    }
+
+    private fun extractStreamUri(intent: Intent): Uri? {
+        val stream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        }
+        return stream ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+    }
+
+    private fun isImageShareIntent(intent: Intent?): Boolean {
+        val i = intent ?: return false
+        return i.action == Intent.ACTION_SEND && i.type?.startsWith("image/", ignoreCase = true) == true
+    }
+
+    private fun incomingAiImageUri(intent: Intent?): Uri? {
         val i = intent ?: return null
+        if (!isImageShareIntent(i)) return null
+        return extractStreamUri(i)
+    }
+
+    /**
+     * 从「打开方式 / 分享」进来的账单文件 uri（CSV / ZIP）。
+     * 排除图片类型的系统分享（后者走 AI 识图记账），支持 ACTION_VIEW 的 intent.data 与 ACTION_SEND 的 EXTRA_STREAM。
+     */
+    private fun incomingFileUri(intent: Intent?): Uri? {
+        val i = intent ?: return null
+        if (isImageShareIntent(i)) return null
         return when (i.action) {
             Intent.ACTION_VIEW -> i.data
-            Intent.ACTION_SEND -> @Suppress("DEPRECATION")
-            (i.getParcelableExtra(Intent.EXTRA_STREAM) as? android.net.Uri)
+            Intent.ACTION_SEND -> extractStreamUri(i)
             else -> null
         }
     }
@@ -505,8 +600,12 @@ class MainActivity : ComponentActivity() {
     private fun isQuickAddIntent(intent: Intent?): Boolean =
         intent?.action == ACTION_QUICK_ADD
 
+    private fun isAiQuickAddIntent(intent: Intent?): Boolean =
+        intent?.action == ACTION_AI_QUICK_ADD
+
     companion object {
         const val ACTION_QUICK_ADD = "com.morchid.ecardledger.ACTION_QUICK_ADD"
+        const val ACTION_AI_QUICK_ADD = "com.morchid.ecardledger.ACTION_AI_QUICK_ADD"
     }
 }
 
@@ -784,6 +883,9 @@ private fun MainTabs(
                             onAddCustomCategory = viewModel::addCustomCategory,
                             onAddUserTag = viewModel::addUserTag,
                             onOpenAiEntry = { onPush(Screen.AiEntry()) },
+                            onDeleteWithUndo = viewModel::deleteEntryWithUndo,
+                            onUndoDelete = viewModel::undoLastDelete,
+                            onClearUndoDelete = viewModel::clearUndoDelete,
                         ),
                     )
                     TAB_ASSET -> AssetScreen(

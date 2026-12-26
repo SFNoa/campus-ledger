@@ -765,6 +765,7 @@ internal fun BudgetEditor(
     onSetMonthlyBudget: (String) -> Unit = {},
     onSetBudgetPeriod: (LedgerRepository.BudgetPeriod) -> Unit = {},
     hint: String = "可选每日限额或月度总预算，保存后资产页会实时显示剩余进度。",
+    embedded: Boolean = false,
 ) {
     val today = state.today
     val month = state.monthBudget
@@ -787,19 +788,21 @@ internal fun BudgetEditor(
     }
     val overAny = today.isOverBudget || month.isOverBudget
 
-    AkPanel(tag = "PLAN", accent = if (overAny) Ak.Expense else Ak.accent) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(width = 3.dp, height = 14.dp)
-                    .background(Ak.accent),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("花费方式", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(8.dp))
-            Text("SPENDING MODE", color = Ak.TextFaint, fontSize = 10.sp, letterSpacing = 2.sp)
+    val body: @Composable () -> Unit = {
+        if (!embedded) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(width = 3.dp, height = 14.dp)
+                        .background(Ak.accent),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("花费方式", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                Text("SPENDING MODE", color = Ak.TextFaint, fontSize = 10.sp, letterSpacing = 2.sp)
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ModeChip(label = "自由支出", selected = selectedMode == 0) {
                 selectedMode = 0
@@ -897,6 +900,12 @@ internal fun BudgetEditor(
                 ) { Text("保存") }
             }
         }
+    }
+
+    if (embedded) {
+        Column(Modifier.fillMaxWidth()) { body() }
+    } else {
+        AkPanel(tag = "PLAN", accent = if (overAny) Ak.Expense else Ak.accent) { body() }
     }
 }
 

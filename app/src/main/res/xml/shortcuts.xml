@@ -11,4 +11,15 @@
             android:targetPackage="com.morchid.ecardledger"
             android:targetClass="com.morchid.ecardledger.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="ai_quick_add"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_ai_quick_add_short"
+        android:shortcutLongLabel="@string/shortcut_ai_quick_add_long">
+        <intent
+            android:action="com.morchid.ecardledger.ACTION_AI_QUICK_ADD"
+            android:targetPackage="com.morchid.ecardledger"
+            android:targetClass="com.morchid.ecardledger.MainActivity" />
+    </shortcut>
 </shortcuts>

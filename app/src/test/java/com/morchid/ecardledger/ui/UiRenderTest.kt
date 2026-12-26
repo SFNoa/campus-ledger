@@ -390,7 +390,7 @@ class UiRenderTest {
         }
         compose.onNodeWithText("还没开启通知使用权", substring = true).assertExists()
         compose.onNodeWithText("去开启通知使用权").assertExists()
-        compose.onNodeWithText("开启步骤").assertExists()
+        compose.onNodeWithText("看文字步骤", substring = true).assertExists()
         // 渠道开关和余额已经挪到绑定中心，这一页只留权限/教程/自检/配对
         compose.onNodeWithText("请到「绑定中心」", substring = true).assertExists()
     }
@@ -411,7 +411,8 @@ class UiRenderTest {
             }
         }
         compose.onNodeWithText("通知使用权已开启", substring = true).assertExists()
-        compose.onNodeWithText("重新扫描内部转账").assertExists()
+        compose.onNodeWithText("功能自检、白名单与排查工具").performScrollTo().performClick()
+        compose.onNodeWithText("重新扫描内部转账").performScrollTo().assertExists()
     }
 
     @Test
@@ -708,12 +709,12 @@ class UiRenderTest {
                 )
             }
         }
-        compose.onNodeWithText("支付通知的来源白名单").assertExists()
-        compose.onNodeWithText("先按发送方筛一道", substring = true).assertExists()
-        compose.onNodeWithText("微信支付").assertExists()
-        compose.onNodeWithText("支付宝").assertExists()
-        compose.onNodeWithText("通知诊断").assertExists()
-        compose.onNodeWithText("记录收到的通知与判定结果").assertExists()
+        compose.onNodeWithText("功能自检、白名单与排查工具").performScrollTo().performClick()
+        compose.onNodeWithText("支付通知的来源白名单").performScrollTo().assertExists()
+        compose.onNodeWithText("微信支付 ×").performScrollTo().assertExists()
+        compose.onNodeWithText("支付宝 ×").performScrollTo().assertExists()
+        compose.onNodeWithText("通知诊断").performScrollTo().assertExists()
+        compose.onNodeWithText("记录收到的通知与判定结果").performScrollTo().assertExists()
     }
 
     @Test
@@ -831,7 +832,7 @@ class UiRenderTest {
                 )
             }
         }
-        compose.onNodeWithText("免密支付商户补全（三层离线增强）").assertExists()
+        compose.onNodeWithText("免密支付商户补全（三层离线增强）").performScrollTo().performClick()
         compose.onNodeWithText("去开启使用情况访问").performScrollTo().performClick()
         assertEquals(1, openedUsage)
     }
@@ -919,7 +920,7 @@ class UiRenderTest {
                 )
             }
         }
-        compose.onNodeWithText("分类与自定义标签").performScrollTo().assertExists()
+        compose.onNodeWithText("分类与自定义标签").performScrollTo().performClick()
         compose.onNodeWithText("#报销 ×").performScrollTo().performClick()
         compose.onNodeWithText("娱乐/桌游 ×").performScrollTo().performClick()
         assertEquals("报销", removedTag)
@@ -951,6 +952,8 @@ class UiRenderTest {
         compose.onNodeWithText("切换品牌").performScrollTo().performClick()
         compose.onNodeWithText("vivo/iQOO").performClick()
         compose.onNodeWithText("当前系统教程：vivo / iQOO OriginOS", substring = true).assertExists()
+        // 切到第 2 步查看 vivo 专属无障碍路径
+        compose.onNodeWithText("支付页无障碍读取").performScrollTo().performClick()
         compose.onNodeWithText("已下载的服务", substring = true).performScrollTo().assertExists()
     }
 
@@ -1028,7 +1031,8 @@ class UiRenderTest {
                 ProfileScreen(state = profileState())
             }
         }
-        compose.onNodeWithText("数据导出与离线备份").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("账单导入与离线备份").performScrollTo().performClick()
+        compose.onNodeWithText("导入官方账单").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("导出 CSV 账单").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("加密全量备份").performScrollTo().performClick()
         compose.onNodeWithText("选择保存位置并备份").performScrollTo().assertIsDisplayed()
@@ -1166,7 +1170,6 @@ class UiRenderTest {
                 )
             }
         }
-        compose.onNodeWithText("AI 记账助手（支持多模型）").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("配置大模型 API").performScrollTo().performClick()
         compose.onNodeWithText("DeepSeek").performScrollTo().performClick()
         compose.onNodeWithText("DeepSeek API Key").performScrollTo().assertExists()
@@ -1194,6 +1197,7 @@ class UiRenderTest {
         }
         org.junit.Assert.assertTrue("选中星云/星辉应激活 Ak.isGeminiStyle", Ak.isGeminiStyle)
         assertEquals(AkVisualStyle.GEMINI, Ak.visualStyle)
+        compose.onNodeWithText("外观与主题").performScrollTo().performClick()
         compose.onNodeWithText("AI 品牌主题套装（一键换肤）").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Gemini 星辉").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("DeepSeek 鲸蓝").performScrollTo().assertExists()

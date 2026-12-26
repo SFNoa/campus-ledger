@@ -76,6 +76,12 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
+            <!-- 系统分享小票/支付截图：直接送入 AI 识图记账 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
         <!--
@@ -113,6 +119,19 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/payment_accessibility_service" />
         </service>
+
+        <!-- 桌面小组件：纯离线展示今日支出、预算进度与资产余额，支持一键记账与 AI 记账 -->
+        <receiver
+            android:name=".widget.LedgerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ledger_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

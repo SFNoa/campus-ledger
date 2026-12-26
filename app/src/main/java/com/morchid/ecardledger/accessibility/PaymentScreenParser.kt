@@ -1,6 +1,7 @@
 package com.morchid.ecardledger.accessibility
 
 import com.morchid.ecardledger.data.AccountType
+import com.morchid.ecardledger.notification.PaymentNotificationParser
 
 /** 识别出的支付相关页面类型 */
 enum class PaymentPageKind(val label: String) {
@@ -817,8 +818,12 @@ object PaymentScreenParser {
             val cleaned = cleanMerchantCandidate(v)
             if (cleaned.isNotBlank()) return cleaned
         }
-        // 2. 内联模式：「向 XX 付款」「付款给 XX」「XX的红包」
+        // 2. 内联模式：优先提取免密/自动扣款长句及「向 XX 付款」「付款给 XX」「XX的红包」
         for (t in tokens) {
+            PaymentNotificationParser.extractPasswordlessMerchant(t)?.let { extracted ->
+                val cleaned = cleanMerchantCandidate(extracted)
+                if (cleaned.isNotBlank()) return cleaned
+            }
             for (p in MERCHANT_INLINE_PATTERNS) {
                 val found = p.find(t)?.groupValues?.get(1)?.trim().orEmpty()
                 val cleaned = cleanMerchantCandidate(found)
@@ -847,7 +852,9 @@ object PaymentScreenParser {
     }
 
     private fun cleanMerchantCandidate(raw: String): String {
-        val s = raw.trim()
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val s = PaymentNotificationParser.sanitizeMerchantName(trimmed)
         if (s.length < 2 || s.length > 32) return ""
         if (s in MERCHANT_NOISE_EXACT) return ""
         if (MERCHANT_NOISE_PREFIXES.any { s.startsWith(it) }) return ""

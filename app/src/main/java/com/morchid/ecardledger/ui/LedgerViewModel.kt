@@ -60,6 +60,8 @@ data class UiState(
     val lastSync: String? = null,
     val message: String? = null,
     val error: String? = null,
+    /** 最近一次左滑删除的账目，供底部 3.5 秒撤回浮层一键恢复 */
+    val lastDeletedEntry: LedgerEntry? = null,
     /** 自动同步失败时的**非弹窗**提示：自动动作不该用模态框打扰用户 */
     val syncError: String? = null,
     /**
@@ -2033,6 +2035,31 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteEntry(orderId: String) {
         repo.deleteEntry(orderId)
         refresh()
+    }
+
+    /** 删除单条账目并暂存最近被删条目，供界面在 3.5 秒内一键撤回 */
+    fun deleteEntryWithUndo(entry: LedgerEntry) {
+        repo.deleteEntry(entry.orderId)
+        _state.update { it.copy(lastDeletedEntry = entry) }
+        refresh()
+    }
+
+    /** 撤回最近一次删除（移除墓碑并原样写回账目） */
+    fun undoLastDelete() {
+        val target = _state.value.lastDeletedEntry ?: return
+        val restored = repo.restoreDeletedEntry(target)
+        _state.update {
+            it.copy(
+                lastDeletedEntry = null,
+                message = if (restored) "已撤回删除「${target.merchant}」" else null,
+            )
+        }
+        refresh()
+    }
+
+    /** 清空待撤回状态（提示条自动超时消失时调用） */
+    fun clearUndoDelete() {
+        _state.update { it.copy(lastDeletedEntry = null) }
     }
 
     /**

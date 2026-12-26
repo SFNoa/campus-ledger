@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -100,10 +101,16 @@ fun AiEntryScreen(
     onCopiedReport: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     initialTab: AiAssistantTab = AiAssistantTab.QUICK_ENTRY,
+    initialImageUri: String? = null,
 ) {
+    val parsedInitialUri = remember(initialImageUri) {
+        initialImageUri?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var promptText by remember { mutableStateOf("") }
-    var pickedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var pickedImageUri by remember(initialImageUri) { mutableStateOf(parsedInitialUri) }
+    var imageFromSystemShare by remember(initialImageUri) { mutableStateOf(parsedInitialUri != null) }
+    var autoParseTriggeredForUri by remember { mutableStateOf<String?>(null) }
     var editableEntries by remember(state.aiParsedEntries) { mutableStateOf(state.aiParsedEntries) }
     var selectedIds by remember(state.aiParsedEntries) {
         mutableStateOf(state.aiParsedEntries.map { it.id }.toSet())
@@ -154,7 +161,24 @@ fun AiEntryScreen(
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri != null) pickedImageUri = uri
+        if (uri != null) {
+            pickedImageUri = uri
+            imageFromSystemShare = false
+        }
+    }
+
+    // 系统分享进入且已配置大模型 Key 时自动触发一次识图解析（同时兼容冷启动异步加载 Key 完成的时机）
+    LaunchedEffect(initialImageUri, state.geminiConfigured) {
+        val raw = initialImageUri?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val uri = parsedInitialUri ?: return@LaunchedEffect
+        if (state.geminiConfigured &&
+            autoParseTriggeredForUri != raw &&
+            !state.aiParsing &&
+            pickedImageUri == uri
+        ) {
+            autoParseTriggeredForUri = raw
+            onParse(promptText, uri)
+        }
     }
 
     val context = LocalContext.current
@@ -368,7 +392,10 @@ fun AiEntryScreen(
                             }
                             if (pickedImageUri != null) {
                                 TextButton(
-                                    onClick = { pickedImageUri = null },
+                                    onClick = {
+                                        pickedImageUri = null
+                                        imageFromSystemShare = false
+                                    },
                                     enabled = !state.aiParsing,
                                 ) {
                                     Text("移除图片", color = Ak.Expense)
@@ -378,6 +405,15 @@ fun AiEntryScreen(
 
                         if (pickedImageUri != null) {
                             Spacer(Modifier.height(8.dp))
+                            if (imageFromSystemShare) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AkTag("已从系统分享载入截图", color = Ak.accent)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -395,11 +431,21 @@ fun AiEntryScreen(
                                     )
                                 }
                                 Text(
-                                    "已附带 1 张图片（发送前仅在内存中压缩，不落盘留存）",
+                                    if (imageFromSystemShare && !state.geminiConfigured) {
+                                        "截图已就绪，请先配置大模型 API Key 后开始识图记账"
+                                    } else {
+                                        "已附带 1 张图片（发送前仅在内存中压缩，不落盘留存）"
+                                    },
                                     color = Ak.TextDim,
                                     fontSize = 11.sp,
                                     modifier = Modifier.weight(1f),
                                 )
+                            }
+                            if (imageFromSystemShare && !state.geminiConfigured) {
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedButton(onClick = onOpenSettings) {
+                                    Text("去配置 AI 识图 Key")
+                                }
                             }
                         }
 
@@ -644,6 +690,7 @@ fun AiEntryScreen(
                                     onSaveEntries(chosen)
                                     promptText = ""
                                     pickedImageUri = null
+                                    imageFromSystemShare = false
                                     onBack()
                                 },
                                 enabled = chosen.isNotEmpty(),

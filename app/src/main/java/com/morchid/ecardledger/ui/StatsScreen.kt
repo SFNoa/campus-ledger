@@ -1,6 +1,7 @@
 package com.morchid.ecardledger.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -49,6 +50,7 @@ import java.time.YearMonth
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.round
 
 private val SLICE_COLORS = listOf(
     Color(0xFF1E88E5), Color(0xFF26A69A), Color(0xFFFF7043), Color(0xFFAB47BC),
@@ -84,6 +86,80 @@ internal data class BalanceTrendSeries(
     val maxCents: Long,
 ) {
     val deltaCents: Long get() = endCents - startCents
+}
+
+internal data class PeriodComparison(
+    val currentPeriodKey: String,
+    val previousPeriodKey: String,
+    val currentExpenseCents: Long,
+    val previousExpenseCents: Long,
+    val deltaCents: Long,
+    val deltaPercent: Double?,
+    val foodExpenseCents: Long,
+    val foodRatioPercent: Int,
+) {
+    val hasPrevComparison: Boolean get() = previousExpenseCents > 0L && deltaPercent != null
+}
+
+/** 纯函数：计算上月/上年支出环比变化与本期餐饮占比（恩格尔系数） */
+internal fun computePeriodComparison(
+    allEntries: List<LedgerEntry>,
+    mode: StatsMode,
+    selectedPeriodKey: String,
+    timeZoneId: String = "Asia/Shanghai",
+): PeriodComparison {
+    val zone = SchoolTime.zoneOf(timeZoneId)
+    val previousPeriodKey = when (mode) {
+        StatsMode.MONTHLY -> runCatching {
+            val prev = YearMonth.parse(selectedPeriodKey).minusMonths(1)
+            String.format(Locale.CHINA, "%04d-%02d", prev.year, prev.monthValue)
+        }.getOrDefault("")
+        StatsMode.YEARLY -> selectedPeriodKey.toIntOrNull()?.let { (it - 1).toString() }.orEmpty()
+    }
+
+    var currentExpense = 0L
+    var previousExpense = 0L
+    var foodExpense = 0L
+
+    for (e in allEntries) {
+        if (e.isIncome || e.isTransfer || e.kind == LedgerRepository.KIND_NEEDS_REVIEW || e.amountCents <= 0L) continue
+        val key = if (mode == StatsMode.MONTHLY) {
+            monthKeyOf(e.epochMillis, zone)
+        } else {
+            yearKeyOf(e.epochMillis, zone)
+        }
+        if (key == selectedPeriodKey) {
+            currentExpense += e.amountCents
+            if (AutoCategory.topLevel(e.category.ifBlank { "其他" }) == "餐饮") {
+                foodExpense += e.amountCents
+            }
+        } else if (previousPeriodKey.isNotEmpty() && key == previousPeriodKey) {
+            previousExpense += e.amountCents
+        }
+    }
+
+    val deltaCents = currentExpense - previousExpense
+    val deltaPercent = if (previousExpense > 0L) {
+        deltaCents.toDouble() * 100.0 / previousExpense.toDouble()
+    } else {
+        null
+    }
+    val foodRatioPercent = if (currentExpense > 0L && foodExpense > 0L) {
+        round(foodExpense.toDouble() * 100.0 / currentExpense.toDouble()).toInt().coerceIn(1, 100)
+    } else {
+        0
+    }
+
+    return PeriodComparison(
+        currentPeriodKey = selectedPeriodKey,
+        previousPeriodKey = previousPeriodKey,
+        currentExpenseCents = currentExpense,
+        previousExpenseCents = previousExpense,
+        deltaCents = deltaCents,
+        deltaPercent = deltaPercent,
+        foodExpenseCents = foodExpense,
+        foodRatioPercent = foodRatioPercent,
+    )
 }
 
 /** 纯函数：按一级分类聚拢支出，并保留各二级分类小计供交互下钻 */
@@ -387,6 +463,9 @@ fun StatsScreen(
             .sortedByDescending { it.amountCents }
             .take(5)
     }
+    val periodComparison = remember(entries, mode, selectedPeriodKey, timeZoneId) {
+        computePeriodComparison(entries, mode, selectedPeriodKey, timeZoneId)
+    }
 
     val enabledAccounts = remember(accounts) { accounts.filter { it.enabled } }
 
@@ -438,13 +517,35 @@ fun StatsScreen(
                         }
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(1.dp)
-                        .background(Ak.Line),
-                )
+                Spacer(Modifier.weight(1f))
+                if (onOpenRangeAnalysis != null) {
+                    val aiShortcutInteraction = remember { MutableInteractionSource() }
+                    val aiPillShape = androidx.compose.foundation.shape.RoundedCornerShape(
+                        if (Ak.isBrandStyle) 10.dp else 4.dp,
+                    )
+                    Box(
+                        Modifier
+                            .background(Ak.accentGlow, aiPillShape)
+                            .border(1.dp, Ak.accentSoft, aiPillShape)
+                            .clickable(
+                                interactionSource = aiShortcutInteraction,
+                                indication = null,
+                                onClick = onOpenRangeAnalysis,
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            GeminiSparkle(size = 11.dp)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "AI 助手 ›",
+                                color = Ak.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(8.dp))
@@ -493,6 +594,46 @@ fun StatsScreen(
                     SummaryItem("支出", expenseCents, Ak.Expense)
                     SummaryItem("收入", incomeCents, Ak.Income)
                     SummaryItem("结余", incomeCents - expenseCents, Ak.Text)
+                }
+                if (periodComparison.hasPrevComparison || periodComparison.foodRatioPercent > 0) {
+                    Spacer(Modifier.height(7.dp))
+                    AkLine()
+                    Spacer(Modifier.height(5.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (periodComparison.hasPrevComparison) {
+                            val delta = periodComparison.deltaCents
+                            val pctAbs = String.format(Locale.CHINA, "%.1f", abs(periodComparison.deltaPercent ?: 0.0))
+                            val prefix = if (mode == StatsMode.MONTHLY) "较上月" else "较上年"
+                            val (deltaText, deltaColor) = when {
+                                delta < 0L -> "$prefix -$pctAbs%（少花 ¥${fmtYuan(abs(delta))}）" to Ak.Income
+                                delta > 0L -> "$prefix +$pctAbs%（多花 ¥${fmtYuan(delta)}）" to Ak.Expense
+                                else -> "$prefix 0.0%（持平）" to Ak.TextDim
+                            }
+                            Text(
+                                text = deltaText,
+                                color = deltaColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                        if (periodComparison.foodRatioPercent > 0) {
+                            if (periodComparison.hasPrevComparison) Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "餐饮占比 ${periodComparison.foodRatioPercent}%",
+                                color = Ak.TextDim,
+                                fontSize = 11.sp,
+                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
+                            )
+                        }
+                    }
                 }
                 if (transferCount > 0) {
                     Spacer(Modifier.height(10.dp))

@@ -14,13 +14,22 @@ object AccessibilityState {
     @Volatile
     var connected: Boolean = false
 
+    @Volatile
+    private var ledgerChangedHook: (() -> Unit)? = null
+
     private val _ledgerVersion = MutableStateFlow(0L)
 
     /** 后台通知/无障碍静默记账每次写库成功后自增，UI 订阅它可消除切回瞬间的竞态 */
     val ledgerVersion: StateFlow<Long> = _ledgerVersion.asStateFlow()
 
+    /** 注册进程内外部变更监听（例如桌面微件自动刷新） */
+    fun registerExternalListener(hook: (() -> Unit)?) {
+        ledgerChangedHook = hook
+    }
+
     fun notifyLedgerChanged() {
         _ledgerVersion.update { it + 1L }
+        runCatching { ledgerChangedHook?.invoke() }
     }
 }
 

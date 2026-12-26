@@ -6,4 +6,8 @@
     <string name="accessibility_service_description">仅读取微信/支付宝的支付确认、支付成功、红包与账单详情页，在本地静默补全商户名与付款方式（写入备注）；不读聊天与密码框、不模拟点击、不联网上传。</string>
     <string name="shortcut_quick_add_short">快速记一笔</string>
     <string name="shortcut_quick_add_long">打开我的账本快速手动记一笔</string>
+    <string name="shortcut_ai_quick_add_short">AI 记一笔</string>
+    <string name="shortcut_ai_quick_add_long">打开 AI 助手快速文字或识图记账</string>
+    <string name="widget_label">我的账本 · 今日速览</string>
+    <string name="widget_description">桌面查看今日已花、预算进度与资产余额，一键手动记账或 AI 记账</string>
 </resources>

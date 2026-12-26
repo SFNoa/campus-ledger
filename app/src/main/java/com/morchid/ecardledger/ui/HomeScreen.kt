@@ -114,6 +114,9 @@ data class HomeActions(
     val onAddCustomCategory: ((topCategory: String, subCategory: String) -> Unit)? = null,
     val onAddUserTag: ((tag: String) -> Unit)? = null,
     val onOpenAiEntry: (() -> Unit)? = null,
+    val onDeleteWithUndo: ((LedgerEntry) -> Unit)? = null,
+    val onUndoDelete: (() -> Unit)? = null,
+    val onClearUndoDelete: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -113,6 +113,7 @@ object PaymentNotificationParser {
         "支付成功", "付款成功", "已支付", "已付款", "实付款", "支付凭证", "交易成功", "扣款成功",
         "已扣款", "已扣费", "扣费", "消费成功", "收款到账", "已收款", "退款成功", "已退款", "微信支付凭证", "交易提醒",
         "退款到账", "退款", "已退", "退回", "原路退",
+        "免密/自动扣款", "免密/自动扣费", "免密/自", "免密支付", "自动扣款", "自动扣费", "委托代扣",
         "转账成功", "向你转账", "给你转账", "收到一笔", "收到转账", "已存入余额", "已存入零钱", "红包已存入",
     )
 
@@ -140,9 +141,18 @@ object PaymentNotificationParser {
         "开通自动续费",
         "关闭自动续费",
         "取消自动续费",
+        "开通自动扣款",
+        "关闭自动扣款",
+        "取消自动扣款",
+        "自动扣款已开通",
+        "自动扣款已关闭",
         "已开通免密",
+        "开通免密",
         "免密支付已开通",
+        "免密支付已关闭",
         "已关闭免密",
+        "关闭免密",
+        "取消免密",
         "签约成功",
         "解约成功",
         "开通服务",
@@ -198,6 +208,68 @@ object PaymentNotificationParser {
         Regex("""向\s*[「“"']?([^「」“”"',，。;；]{1,30}?)[」”"']?\s*(?:付款|支付|转账)"""),
         Regex("""在\s*[「“"']?([^「”"',，。;；]{1,30}?)[」”"']?\s*(?:消费|付款|支付)"""),
         Regex("""[「“]([^」”]{1,30})[」”]\s*(?:付款|支付|消费)"""),
+        Regex("""(?:商户全称|商户名称|收款方名称|收款方|交易对方|商户|商家)\s*[：:]\s*([^\s，,。;；¥￥]{2,32})"""),
+    )
+
+    // ------------------------------------------------------------ 商户名清洗（免密/自动扣款长句）
+
+    /** 通知标题/系统前缀（仅用于剥离免密长句前导标题，不影响独立品牌名如「微信支付」「支付宝」） */
+    private val LEADING_CHANNEL_PREFIX_REGEX = Regex(
+        """^(?:微信支付凭证|微信收款助手|微信支付|支付宝支付|支付宝|交易提醒|交易通知|服务提醒|服务通知|扣款通知|扣款提醒|支付助手)\s*[：:\s]\s*(?=\S)""",
+    )
+
+    /** 常见商户字段前缀（如「商户：XX」「收款方：XX」「付款给XX」） */
+    private val LEADING_MERCHANT_LABEL_REGEX = Regex(
+        """^(?:(?:商户全称|商户名称|收款方名称|收款方|交易对方|商户|商家)\s*[：:]\s*|(?:付款给|支付给|转账给)\s*)(?=\S)""",
+    )
+
+    /**
+     * 免密 / 自动扣款 / 代扣类通知或页面长句提取规则。
+     * 注意顺序：优先匹配「…向<商户>付款」，避免「支付宝免密支付向滴滴出行付款」被后缀规则误截成「支付宝」。
+     */
+    private val PASSWORDLESS_TO_MERCHANT_WITH_PREFIX_REGEX = Regex(
+        """^(?:(?:微信支付|支付宝|微信)\s*[：:]?\s*(?:免密/?自动扣款|免密/?自动扣费|免密支付|自动扣款|自动扣费|委托代扣|代扣)?|(?:免密/?自动扣款|免密/?自动扣费|免密支付|自动扣款|自动扣费|委托代扣|代扣))\s*向\s*[「『“‘"'【]?(.+?)[」』”’"'】]?\s*(?:付款|支付|扣款|扣费)(?:\s*(?:成功|完成)?\s*[¥￥]?\s*\d|[\s，,。！!….]|$).*$""",
+    )
+
+    private val PASSWORDLESS_TO_MERCHANT_DIRECT_REGEX = Regex(
+        """^向\s*(?:[「『“‘"'【](.+?)[」』”’"'】]\s*(?:付款|支付|扣款|扣费)(?:\s*(?:成功|完成)?\s*[¥￥]?\s*\d|[\s，,。！!….]|$)|(.+?)\s*(?:付款|支付|扣款|扣费)\s*(?:成功|完成)?\s*[¥￥]?\s*\d).*$""",
+    )
+
+    private val PASSWORDLESS_HAS_ONE_REGEX = Regex(
+        """^(?:您的账户在|你的账户在|您在|你在|您于|你于|在)?\s*[「『“‘"'【]?(.+?)[」』”’"'】]?\s*[：:]?\s*有一笔\s*[¥￥]?\s*\d+(?:\.\d{1,2})?\s*元?\s*的?\s*(?:免密|自动扣款|自动扣费|自动续费|自动|代扣|扣款|扣费|支付|消费|支出|免(?:\.{2,}|…+)|自(?:\.{2,}|…+)|\.{2,}|…+).*$""",
+    )
+
+    private val PASSWORDLESS_SUFFIX_REGEX = Regex(
+        """^(?:您的账户在|你的账户在|您在|你在|您于|你于|在)?\s*[「『“‘"'【]?(.+?)[」』”’"'】]?\s*[：:\-—·的]?\s*(?:免密/?自动扣款|免密/?自动扣费|免密/?自(?:\.{2,}|…+)|免密支付|免密扣款|自动续费扣款|自动续费扣费|自动续费|自动扣款|自动扣费|委托代扣|代扣).*$""",
+    )
+
+    /** 截断省略号后缀（仅去除 2 个及以上连续点或省略号，不误伤 Inc. / A.O.） */
+    private val TRAILING_TRUNCATION_REGEX = Regex("""(?:\.{2,}|…+)\s*$""")
+
+    private val MULTI_WHITESPACE_REGEX = Regex("""\s+""")
+
+    private val SENTENCE_SPLIT_REGEX = Regex("""[，,。;；\n]+""")
+
+    private val EDGE_QUOTE_CHARS = charArrayOf('「', '」', '『', '』', '“', '”', '‘', '’', '"', '\'', '【', '】')
+
+    /** 从免密/自动扣款长句中截出的人称代词、系统文案或泛称不是有效商户实体 */
+    private val INVALID_EXTRACTED_MERCHANTS = setOf(
+        "你", "您", "我", "你的", "您的", "我的", "本人", "用户", "您的账户", "你的账户", "账户", "本账户", "该账户",
+        "微信", "微信支付", "微信支付凭证", "微信收款助手", "支付宝", "支付宝支付", "财付通",
+        "零钱", "零钱通", "余额", "余额宝", "账户余额", "花呗", "银行卡", "储蓄卡", "信用卡",
+        "优先使用", "选择", "使用", "本单使用", "本次使用", "默认使用",
+        "已开通", "开通", "开启", "已开启", "关闭", "已关闭", "取消", "已取消",
+        "支持", "已支持", "管理", "设置", "签约", "解约",
+        "小额", "极速", "刷脸", "指纹", "一键",
+        "商户", "商家", "收款方", "交易对方", "服务", "自动", "免密", "扣款", "扣费", "支付", "付款", "交易", "账单", "订单",
+        "本笔", "该笔", "此笔", "本次", "本单", "系统", "平台", "已", "您已", "你已", "已为您", "已为你", "为您", "为你",
+    )
+
+    private val INVALID_EXTRACTED_PREFIXES = listOf(
+        "已为您", "已为你", "为您", "为你", "您已", "你已",
+        "已开通", "已开启", "已关闭", "已取消",
+        "开通", "开启", "关闭", "取消",
+        "优先使用", "请使用", "点击", "查看", "管理", "如已", "如需", "若需",
     )
 
     /**
@@ -484,14 +556,129 @@ object PaymentNotificationParser {
     )
 
     private val EXPENSE_KEYWORDS = listOf(
-        "支付成功", "付款成功", "已支付", "支出", "消费", "扣款", "扣费", "转出",
+        "支付成功", "付款成功", "已支付", "支出", "消费", "扣款", "扣费", "免密", "代扣", "转出",
         "付款", "已付", "支付", "转账成功", "转账给",
     )
 
+    /**
+     * 清洗微信/支付宝免密、自动扣款通知或支付页面中混入商户字段的整句模板、字段前缀、
+     * 多余引号及截断省略号（如 `智云食品有限责任公司有一笔4.58元的免密/自...` → `智云食品有限责任公司`）。
+     *
+     * 正常商户名（如「南校区2食堂2楼白案组」「瑞幸咖啡(五一广场店)」「微信支付」「支付宝」）保持原样；
+     * 若输入非空但清洗后为空，安全回退到规范化后的原字符串，绝不返回空串。
+     */
+    fun sanitizeMerchantName(raw: String): String {
+        val normalized = normalizeSpaces(raw)
+        if (normalized.isEmpty()) return ""
+
+        // 1. 优先从免密/自动扣款长句中精准提取真实商户实体
+        extractPasswordlessMerchant(normalized)?.let { return it }
+
+        // 2. 剥离「商户：」「收款方：」「付款给」等前缀及首尾引号、截断省略号
+        val stripped = stripEdgeArtifacts(stripLeadingMerchantLabels(normalized))
+        return stripped.ifEmpty { normalized }
+    }
+
+    /**
+     * 仅在输入匹配免密 / 自动扣款 / 向商户付款长句模板且抽出的实体合法时返回清洗后的商户名，
+     * 否则返回 null（供通知解析与无障碍屏幕解析共用）。
+     */
+    internal fun extractPasswordlessMerchant(raw: String): String? {
+        val normalized = normalizeSpaces(raw)
+        if (normalized.isEmpty()) return null
+        val candidate = stripLeadingMerchantLabels(stripLeadingChannelPrefixes(normalized))
+        if (candidate.isEmpty()) return null
+
+        val extracted = matchPasswordlessEntity(candidate) ?: return null
+        val cleaned = stripEdgeArtifacts(stripLeadingMerchantLabels(extracted))
+            .trimEnd('：', ':', '-', '—', '·')
+            .trim()
+        return cleaned.takeIf { isValidExtractedMerchant(it) }
+    }
+
+    private fun extractPasswordlessMerchantFromText(text: String): String? {
+        extractPasswordlessMerchant(text)?.let { return it }
+        val segments = text.split(SENTENCE_SPLIT_REGEX)
+        if (segments.size > 1) {
+            for (seg in segments) {
+                extractPasswordlessMerchant(seg)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun matchPasswordlessEntity(text: String): String? {
+        PASSWORDLESS_TO_MERCHANT_WITH_PREFIX_REGEX.matchEntire(text)
+            ?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { return it }
+
+        PASSWORDLESS_TO_MERCHANT_DIRECT_REGEX.matchEntire(text)?.let { m ->
+            val entity = m.groupValues.getOrNull(1)?.takeIf { it.isNotEmpty() }
+                ?: m.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }
+            if (!entity.isNullOrBlank()) return entity.trim()
+        }
+
+        PASSWORDLESS_HAS_ONE_REGEX.matchEntire(text)
+            ?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { return it }
+
+        PASSWORDLESS_SUFFIX_REGEX.matchEntire(text)
+            ?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { return it }
+
+        return null
+    }
+
+    private fun normalizeSpaces(raw: String): String =
+        MULTI_WHITESPACE_REGEX.replace(raw.trim(), " ")
+
+    private fun stripLeadingChannelPrefixes(text: String): String {
+        var cur = text
+        repeat(2) {
+            val next = LEADING_CHANNEL_PREFIX_REGEX.replace(cur, "").trim()
+            if (next == cur) return cur
+            cur = next
+        }
+        return cur
+    }
+
+    private fun stripLeadingMerchantLabels(text: String): String {
+        var cur = text
+        repeat(2) {
+            val next = LEADING_MERCHANT_LABEL_REGEX.replace(cur, "").trim()
+            if (next == cur) return cur
+            cur = next
+        }
+        return cur
+    }
+
+    private fun stripEdgeArtifacts(text: String): String {
+        var cur = text.trim()
+        repeat(2) {
+            cur = TRAILING_TRUNCATION_REGEX.replace(cur, "").trim()
+            cur = cur.trim(*EDGE_QUOTE_CHARS).trim()
+        }
+        return cur
+    }
+
+    private fun isValidExtractedMerchant(name: String): Boolean {
+        if (name.isBlank()) return false
+        if (name in INVALID_EXTRACTED_MERCHANTS) return false
+        if (INVALID_EXTRACTED_PREFIXES.any { name.startsWith(it) }) return false
+        return true
+    }
+
     internal fun extractMerchant(text: String, channel: AccountType): String {
+        // 1. 优先识别免密/自动扣款长句，避免被通用模式截出脏句或直接退回渠道名
+        extractPasswordlessMerchantFromText(text)?.let { return it }
+
+        // 2. 常见商户/转账/红包模式，抽出后统一清洗
         for (pattern in MERCHANT_PATTERNS) {
-            val name = pattern.find(text)?.groupValues?.get(1)?.trim()
-            if (!name.isNullOrEmpty()) return name
+            val raw = pattern.find(text)?.groupValues?.get(1)?.trim()
+            if (!raw.isNullOrEmpty()) {
+                val cleaned = sanitizeMerchantName(raw)
+                if (cleaned.isNotEmpty() && isValidExtractedMerchant(cleaned)) return cleaned
+            }
         }
         return when (channel) {
             AccountType.WECHAT -> "微信支付"
