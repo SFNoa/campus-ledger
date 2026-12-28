@@ -14,8 +14,8 @@ android {
         applicationId = "com.morchid.ecardledger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
         vectorDrawables { useSupportLibrary = true }
         // 真机/模拟器上的 instrumented 测试（用于覆盖 Robolectric 跑不了的对话框场景）
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
