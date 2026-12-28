@@ -1,16 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Peeking Signature Aqua Card (rotated -8 deg around 54,42) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="42"
+        android:rotation="-8">
+        <path android:pathData="M41,30 H67 A4.5,4.5 0 0 1 71.5,34.5 V47.5 A4.5,4.5 0 0 1 67,52 H41 A4.5,4.5 0 0 1 36.5,47.5 V34.5 A4.5,4.5 0 0 1 41,30 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="36"
+                    android:startY="29"
+                    android:endX="72"
+                    android:endY="49">
+                    <item android:offset="0.0" android:color="#FF6CF2FA" />
+                    <item android:offset="0.55" android:color="#FF2AC9D8" />
+                    <item android:offset="1.0" android:color="#FF15A4B8" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Card Top Specular Rim -->
+        <path
+            android:fillColor="#80FFFFFF"
+            android:pathData="M38.1,31 H69.9 A0.6,0.6 0 0 1 70.5,31.6 A0.6,0.6 0 0 1 69.9,32.2 H38.1 A0.6,0.6 0 0 1 37.5,31.6 A0.6,0.6 0 0 1 38.1,31 Z" />
+        <!-- Card Chip Accent -->
+        <path
+            android:fillColor="#94FFFFFF"
+            android:pathData="M62.7,34.8 H66.5 A1.2,1.2 0 0 1 67.7,36 V37.8 A1.2,1.2 0 0 1 66.5,39 H62.7 A1.2,1.2 0 0 1 61.5,37.8 V36 A1.2,1.2 0 0 1 62.7,34.8 Z" />
+    </group>
+
+    <!-- Soft Grounding Elevation Shadow -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M26,40h56a6,6 0 0 1 6,6v16a6,6 0 0 1 -6,6h-56a6,6 0 0 1 -6,-6v-16a6,6 0 0 1 6,-6z" />
+        android:fillColor="#33134A8A"
+        android:pathData="M36.5,40.5 H66.5 A8.5,8.5 0 0 1 75,49 V72 A8.5,8.5 0 0 1 66.5,80.5 H36.5 A4.5,4.5 0 0 1 32,76 V45 A4.5,4.5 0 0 1 36.5,40.5 Z" />
+
+    <!-- Main Sky-Azure Ledger Cover -->
+    <path android:pathData="M36.5,38 H66.5 A8.5,8.5 0 0 1 75,46.5 V69.5 A8.5,8.5 0 0 1 66.5,78 H36.5 A4.5,4.5 0 0 1 32,73.5 V42.5 A4.5,4.5 0 0 1 36.5,38 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="32"
+                android:startY="38"
+                android:endX="75"
+                android:endY="78">
+                <item android:offset="0.0" android:color="#FF55AEFF" />
+                <item android:offset="0.55" android:color="#FF2C88E8" />
+                <item android:offset="1.0" android:color="#FF1E6BC9" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Book Spine Band -->
     <path
-        android:fillColor="#FF1E88E5"
-        android:pathData="M20,46h68v7h-68z" />
+        android:fillColor="#701555A8"
+        android:pathData="M36.5,38 H40.2 V78 H36.5 A4.5,4.5 0 0 1 32,73.5 V42.5 A4.5,4.5 0 0 1 36.5,38 Z" />
+    <!-- Spine Specular Crease -->
     <path
-        android:fillColor="#FF26A69A"
-        android:pathData="M62,54h12v6h-12z" />
+        android:pathData="M40.6,38.6 V77.4"
+        android:strokeColor="#7ABBE0FF"
+        android:strokeWidth="0.85" />
+    <!-- Cover Top Edge Specular -->
+    <path
+        android:pathData="M36.5,38.45 H66.5 A8.05,8.05 0 0 1 74.55,46.5"
+        android:strokeColor="#7ACBE7FF"
+        android:strokeWidth="0.8" />
+
+    <!-- Magnetic Clasp Shadow -->
+    <path
+        android:fillColor="#40104080"
+        android:pathData="M69.5,55 H76.2 A1.3,1.3 0 0 1 77.5,56.3 V62.1 A1.3,1.3 0 0 1 76.2,63.4 H69.5 A4.2,4.2 0 0 1 69.5,55 Z" />
+    <!-- Frosted White Magnetic Clasp -->
+    <path android:pathData="M69.5,53.8 H76.2 A1.3,1.3 0 0 1 77.5,55.1 V60.9 A1.3,1.3 0 0 1 76.2,62.2 H69.5 A4.2,4.2 0 0 1 69.5,53.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="65"
+                android:startY="54"
+                android:endX="77"
+                android:endY="62">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFEAF4FD" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Clasp Snap Dot -->
+    <path
+        android:fillColor="#FF257EE0"
+        android:pathData="M70.1,56.35 A1.65,1.65 0 1 1 70.1,59.65 A1.65,1.65 0 1 1 70.1,56.35 Z" />
+
+    <!-- Sculpted Geometric Yen -->
+    <path
+        android:pathData="M47.6,49.8 L53.2,56.4 L58.8,49.8 M53.2,56.4 V66.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.95" />
+    <path
+        android:pathData="M48.5,58.4 H57.9"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.75" />
+    <path
+        android:pathData="M49.5,62.5 H56.9"
+        android:strokeColor="#FF8BF4FC"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.75" />
 </vector>

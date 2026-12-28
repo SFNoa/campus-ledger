@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13+ Material You 单色主题图标（透明挖空构造，避免纯色铺底发糊） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Peeking Card Sliver (clipped cleanly above cover with 1.8dp air gap) -->
+    <group>
+        <clip-path android:pathData="M0,0 H108 V36.2 H0 Z" />
+        <group
+            android:pivotX="54"
+            android:pivotY="42"
+            android:rotation="-8">
+            <path
+                android:fillColor="#80000000"
+                android:pathData="M41,30 H67 A4.5,4.5 0 0 1 71.5,34.5 V47.5 A4.5,4.5 0 0 1 67,52 H41 A4.5,4.5 0 0 1 36.5,47.5 V34.5 A4.5,4.5 0 0 1 41,30 Z" />
+        </group>
+    </group>
+
+    <!-- Left Book Spine Band (separated by 1.8dp transparent crease) -->
+    <path
+        android:fillColor="#CC000000"
+        android:pathData="M36.5,38 H39.2 V78 H36.5 A4.5,4.5 0 0 1 32,73.5 V42.5 A4.5,4.5 0 0 1 36.5,38 Z" />
+
+    <!-- Main Cover with Right Clasp Recess + True EvenOdd Yen Cutout -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M41,38 H66.5 A8.5,8.5 0 0 1 75,46.5 V52.4 H69.5 A5.6,5.6 0 0 0 69.5,63.6 H75 V69.5 A8.5,8.5 0 0 1 66.5,78 H41 Z M46.2,50.2 L48.4,48.8 L53.2,54.5 L58.0,48.8 L60.2,50.2 L55.2,57.0 H58.6 V59.5 H54.6 V61.2 H57.8 V63.7 H54.6 V67.2 H51.8 V63.7 H48.6 V61.2 H51.8 V59.5 H47.8 V57.0 H51.2 Z" />
+
+    <!-- Magnetic Clasp Pill with True EvenOdd Snap-Dot Cutout -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M69.5,54.2 H76.2 A1.3,1.3 0 0 1 77.5,55.5 V60.5 A1.3,1.3 0 0 1 76.2,61.8 H69.5 A3.8,3.8 0 0 1 69.5,54.2 Z M70.1,56.45 A1.55,1.55 0 1 1 70.1,59.55 A1.55,1.55 0 1 1 70.1,56.45 Z" />
+</vector>
