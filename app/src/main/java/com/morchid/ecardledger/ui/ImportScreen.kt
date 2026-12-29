@@ -151,6 +151,7 @@ fun ImportScreen(
                             "application/zip",
                             "application/x-zip-compressed",
                             "application/vnd.ms-excel",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                             "application/octet-stream",
                             "*/*",
                         ),

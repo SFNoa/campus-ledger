@@ -1140,4 +1140,77 @@ class LedgerRepositoryTest {
         assertEquals("2050 笔每笔 -10 分，余额应为 100000 - 20500 = 79500", 79_500L, balance)
         assertEquals(2050, repository.entriesSinceSnapshot(AccountIds.WECHAT))
     }
+
+    @Test
+    fun `微信凌晨退款通知延迟超过 2 小时（实测 2h43m）导入官方账单仍能正确合并去重`() {
+        val repository = repo()
+        repository.enableChannelAccount(AccountType.WECHAT)
+        // 设定快照在 2026-12-13 17:49:09
+        val snapMs = com.morchid.ecardledger.data.school.SchoolTime.parseWallClock("2026-12-13 17:49:09", "Asia/Shanghai")!!
+        val refundBillMs = com.morchid.ecardledger.data.school.SchoolTime.parseWallClock("2026-12-14 04:01:23", "Asia/Shanghai")!!
+        val refundNotifMs = com.morchid.ecardledger.data.school.SchoolTime.parseWallClock("2026-12-14 06:45:05", "Asia/Shanghai")!!
+
+        val db = LedgerDb.shared(RuntimeEnvironment.getApplication())
+        db.updateAccountBalance(AccountIds.WECHAT, 100_000)
+        db.putMeta("balance_snapshot_at:${AccountIds.WECHAT}", snapMs.toString())
+
+        repository.addNotificationEntry(
+            channel = AccountType.WECHAT,
+            amountCents = 264,
+            isIncome = true,
+            merchant = "待确认",
+            epochMillis = refundNotifMs,
+            orderId = "notif-refund-264",
+            rawText = "微信支付 退款到账通知 ¥2.64",
+            needsReview = false,
+        )
+
+        // 官方账单里为 Excel 序列号日期（2026-12-14 04:01:23 = 46370.167627314815）
+        val parsed = wechatRecords(
+            "46370.167627314815,商户-退款,某商户,退款,收入,¥2.64,零钱,已退款¥2.64,RF001,,",
+        )
+        val summary = repository.importBill(parsed.records, "微信")
+
+        assertEquals("延迟 2h43m 的退款通知应正确识别为同一笔", 1, summary.duplicateOfNotification)
+        assertEquals("绝不能重复新增第二笔退款", 0, summary.imported)
+        assertEquals(1, repository.count())
+        assertEquals(
+            "余额应只加一次 2.64 元",
+            100_264L,
+            repository.currentBalanceCents(repository.account(AccountIds.WECHAT)!!),
+        )
+        assertEquals("退款通知的 payName 应从待确认回填成零钱", "零钱", repository.allEntries().single().payName)
+    }
+
+    @Test
+    fun `Excel 序列号日期准确区分快照前后，且快照后零钱提现按内部转账双向扣减余额并扣减服务费`() {
+        val repository = repo()
+        repository.enableChannelAccount(AccountType.WECHAT)
+        val bank = repository.addCustomAccount("招商银行储蓄卡(9209)", 50_000)
+
+        // 手工将两账户快照定在 2026-12-13 17:49:09
+        val snapMs = com.morchid.ecardledger.data.school.SchoolTime.parseWallClock("2026-12-13 17:49:09", "Asia/Shanghai")!!
+        val db = LedgerDb.shared(RuntimeEnvironment.getApplication())
+        db.updateAccountBalance(AccountIds.WECHAT, 100_000)
+        db.putMeta("balance_snapshot_at:${AccountIds.WECHAT}", snapMs.toString())
+        db.putMeta("balance_snapshot_at:${bank.id}", snapMs.toString())
+
+        val parsed = wechatRecords(
+            // 快照前（2026-12-01 00:04:54）：不改变余额
+            "46357.00340277778,商户消费,早餐店,豆浆,支出,¥10.00,零钱,支付成功,PRE001,,",
+            // 快照后（2026-12-15 12:00:00 = 46371.5）：零钱提现 ¥200.20（服务费 ¥0.20）到已启用招行 9209
+            "46371.5,零钱提现,招商银行,/,/,¥200.20,招商银行储蓄卡(9209),提现已到账,WD001,,服务费¥0.20",
+        )
+        val summary = repository.importBill(parsed.records, "微信")
+        assertEquals(2, summary.imported)
+
+        // 微信零钱：1000.00 - 200.20 = 799.80（快照前 10 元不计入！）
+        assertEquals(79_980L, repository.currentBalanceCents(repository.account(AccountIds.WECHAT)!!))
+        // 招行 9209：500.00 + 200.00 = 700.00（自动扣除 ¥0.20 服务费）
+        assertEquals(70_000L, repository.currentBalanceCents(repository.account(bank.id)!!))
+
+        val xfers = repository.allEntries().filter { it.isTransfer }
+        assertEquals("零钱提现应生成一出一入两条内部转账配对", 2, xfers.size)
+        assertEquals(xfers[0].transferGroupId, xfers[1].transferGroupId)
+    }
 }

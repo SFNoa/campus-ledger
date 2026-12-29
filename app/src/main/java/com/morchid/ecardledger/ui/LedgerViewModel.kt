@@ -1268,12 +1268,15 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             val why = parsed.warnings.firstOrNull() ?: "没解析出任何记录"
             return "这份文件里没找到账单记录：$why"
         }
+        val wechatBefore = repo.account(com.morchid.ecardledger.data.AccountIds.WECHAT)?.let { repo.currentBalanceCents(it) }
+        val wechatSnapBefore = repo.balanceSnapshotAt(com.morchid.ecardledger.data.AccountIds.WECHAT)
         val summary = repo.importBill(
             records = parsed.records,
             platformLabel = parsed.platform.label,
             skippedRows = parsed.skippedRows,
             warnings = parsed.warnings,
         )
+        logBillImportAudit(parsed, summary, wechatBefore, wechatSnapBefore)
         val text = buildString {
             append("${summary.platformLabel}账单导入完成\n\n")
             append("新增 ${summary.imported} 条")
@@ -1303,6 +1306,60 @@ class LedgerViewModel(app: Application) : AndroidViewModel(app) {
             importMessage = text,
         )
         return null
+    }
+
+    /** 输出脱敏结构化账单导入审计日志（仅统计分类/金额/状态/付款方式，不记录交易对方或商品名） */
+    private fun logBillImportAudit(
+        parsed: BillImporter.Result,
+        summary: LedgerRepository.ImportSummary,
+        wechatBefore: Long?,
+        wechatSnapAt: Long,
+    ) {
+        runCatching {
+            val tag = "BillImportAudit"
+            val wechatAfter = repo.account(com.morchid.ecardledger.data.AccountIds.WECHAT)?.let { repo.currentBalanceCents(it) }
+            android.util.Log.i(
+                tag,
+                "SUMMARY platform=${parsed.platform.name} parsed=${parsed.records.size} " +
+                    "transfers=${parsed.records.count { it.isTransfer }} " +
+                    "inCents=${parsed.incomeCents} outCents=${parsed.expenseCents} " +
+                    "imported=${summary.imported} dupAuto=${summary.duplicateOfNotification} " +
+                    "enriched=${summary.enrichedExisting} reconciledPending=${summary.reconciledPending} " +
+                    "alreadyImported=${summary.alreadyImported} skipped=${summary.skippedRows} " +
+                    "wechatBefore=$wechatBefore wechatAfter=$wechatAfter wechatSnapAt=$wechatSnapAt",
+            )
+            // 按付款方式汇总收支，快速识别银行卡/零钱通是否混入微信账户
+            val byMethod = parsed.records.groupBy { it.method.ifBlank { "(空)" } }
+            for ((method, rows) in byMethod.entries.sortedByDescending { it.value.size }) {
+                val inc = rows.filter { it.direction == BillImporter.Direction.INCOME }.sumOf { it.amountCents }
+                val exp = rows.filter { it.direction == BillImporter.Direction.EXPENSE }.sumOf { it.amountCents }
+                android.util.Log.i(tag, "METHOD method=$method count=${rows.size} inCents=$inc outCents=$exp")
+            }
+            // 按交易状态汇总（重点标出含退款/退还状态）
+            val byStatus = parsed.records.groupBy { it.status.ifBlank { "(空)" } }
+            for ((st, rows) in byStatus.entries.sortedByDescending { it.value.size }) {
+                val inc = rows.filter { it.direction == BillImporter.Direction.INCOME }.sumOf { it.amountCents }
+                val exp = rows.filter { it.direction == BillImporter.Direction.EXPENSE }.sumOf { it.amountCents }
+                android.util.Log.i(tag, "STATUS status=$st count=${rows.size} inCents=$inc outCents=$exp")
+            }
+            // 跳过行按原因 + 类型汇总，并逐条打印非汇总跳过行（如 / 中性交易、零钱充值/提现/零钱通）
+            val byReason = parsed.skippedDetails.groupBy { it.reason }
+            for ((reason, rows) in byReason) {
+                val totalAmt = rows.sumOf { it.amountCents ?: 0L }
+                android.util.Log.i(tag, "SKIP_GROUP reason=${reason.name} count=${rows.size} sumCents=$totalAmt")
+            }
+            parsed.skippedDetails
+                .filter { it.reason != BillImporter.SkipReason.SUMMARY_OR_EMPTY }
+                .take(120)
+                .forEach { s ->
+                    android.util.Log.i(
+                        tag,
+                        "SKIP_ROW row=${s.rowNumber} reason=${s.reason.name} time=${s.timeText} " +
+                            "dir=${s.direction} amtCents=${s.amountCents} kind=${s.kind} " +
+                            "method=${s.method} status=${s.status}",
+                    )
+                }
+        }
     }
 
     /** 从 content:// 拿文件名（拿不到就返回空） */

@@ -73,7 +73,7 @@ object BillFileReader {
         data class Failed(val reason: String) : UnzipResult
     }
 
-    private fun unzip(bytes: ByteArray, password: String?): UnzipResult {
+    private fun unzip(bytes: ByteArray, password: String?, depth: Int = 0): UnzipResult {
         val pwd = password?.takeIf { it.isNotEmpty() }?.toCharArray()
         return try {
             ZipInputStream(ByteArrayInputStream(bytes), pwd).use { zip ->
@@ -81,6 +81,7 @@ object BillFileReader {
                 var sawAnyFile = false
                 var firstName = ""
                 val textCandidates = ArrayList<Pair<String, ByteArray>>()
+                val xlsxCandidates = ArrayList<Pair<String, ByteArray>>()
                 // xlsx 的三块内脏（xlsx 本身就是 zip，所以走的是同一条解压路径）
                 var sharedStringsXml: String? = null
                 var sheetXml: String? = null
@@ -94,6 +95,9 @@ object BillFileReader {
                         when {
                             BILL_EXTENSIONS.any { name.endsWith(it) } -> {
                                 textCandidates += entry.fileName to readAll(zip)
+                            }
+                            name.endsWith(".xlsx") -> {
+                                xlsxCandidates += entry.fileName to readAll(zip)
                             }
                             name == "xl/workbook.xml" -> hasWorkbook = true
                             name == "xl/sharedstrings.xml" ->
@@ -111,6 +115,19 @@ object BillFileReader {
 
                 if (textCandidates.isNotEmpty()) {
                     return UnzipResult.Candidates(textCandidates)
+                }
+                if (xlsxCandidates.isNotEmpty() && depth < 2) {
+                    for ((innerXlsxName, innerBytes) in xlsxCandidates) {
+                        if (!looksLikeZip(innerXlsxName, innerBytes)) {
+                            return UnzipResult.NeedPassword(innerXlsxName)
+                        }
+                        when (val nested = unzip(innerBytes, password = null, depth = depth + 1)) {
+                            is UnzipResult.Xlsx -> return UnzipResult.Xlsx(nested.rows, innerXlsxName)
+                            is UnzipResult.NeedPassword -> return UnzipResult.NeedPassword(innerXlsxName)
+                            else -> Unit
+                        }
+                    }
+                    return UnzipResult.NeedPassword(xlsxCandidates.first().first)
                 }
                 if (hasWorkbook && sheetXml != null) {
                     val shared = sharedStringsXml?.let { XlsxReader.parseSharedStrings(it) } ?: emptyList()

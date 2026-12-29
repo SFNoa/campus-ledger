@@ -218,12 +218,20 @@ object PaymentAccountMatcher {
 
         data class Scored(val account: Account, val score: Int, val tier: Int)
 
-        val scored = ArrayList<Scored>()
-        for (acc in enabledCustom) {
+        val parsedTargets = enabledCustom.map { acc ->
             val combined = listOf(acc.name, extraRules[acc.id].orEmpty())
                 .filter { it.isNotBlank() }
                 .joinToString(" ")
-            val target = parseInstrument(combined)
+            acc to parseInstrument(combined)
+        }
+        // 统计各银行在已启用自定义账户里的卡片数：同银行存在多张卡时，绝不允许降级成「仅按银行名盲猜」
+        val sameBankCounts = parsedTargets
+            .mapNotNull { it.second.bank }
+            .groupingBy { it }
+            .eachCount()
+
+        val scored = ArrayList<Scored>()
+        for ((acc, target) in parsedTargets) {
             if (target.isEmpty) continue
 
             val kindConflict = method.cardKind != CardKind.UNKNOWN &&
@@ -253,8 +261,8 @@ object PaymentAccountMatcher {
                 method.last4 != null && method.last4 == target.last4 ->
                     Scored(acc, 80 + kindBonus, 3)
 
-                // Tier 4：银行名命中（且尾号、卡种不冲突）
-                method.bank != null && method.bank == target.bank ->
+                // Tier 4：仅银行名命中（仅当该银行在已启用自定义账户里唯一存在时允许，同银行多张卡绝不乱猜）
+                method.bank != null && method.bank == target.bank && (sameBankCounts[method.bank] ?: 0) == 1 ->
                     Scored(acc, 60 + kindBonus, 4)
 
                 else -> null

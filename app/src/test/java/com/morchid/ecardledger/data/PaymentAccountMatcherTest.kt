@@ -62,6 +62,14 @@ class PaymentAccountMatcherTest {
         assertEquals("a2", PaymentAccountMatcher.matchAccountId("尾号5678", accounts, rules))
         // 同尾号 1234 存在于招行和建行两张卡，仅给「尾号1234」无银行名时产生歧义 → 返回 null
         assertNull(PaymentAccountMatcher.matchAccountId("尾号1234", accounts, rules))
+
+        // 同银行存在多张卡（一张带尾号 9209、一张无尾号「招行万事达」）时，未知尾号 0101 绝不能误归入无尾号的招行万事达
+        val mixedSameBank = listOf(
+            Account(id = "c1", name = "招商银行储蓄卡(9209)", type = AccountType.OTHER, enabled = true),
+            Account(id = "c2", name = "招行万事达", type = AccountType.OTHER, enabled = true),
+        )
+        assertEquals("c1", PaymentAccountMatcher.matchAccountId("招商银行储蓄卡(9209)", mixedSameBank))
+        assertNull(PaymentAccountMatcher.matchAccountId("招商银行储蓄卡(0101)", mixedSameBank))
     }
 
     @Test

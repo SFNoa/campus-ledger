@@ -951,12 +951,13 @@ class LedgerRepository(context: Context) {
 
         // 账单里的时间是北京时间的墙上时间，按学校时区解析（与校园卡流水同一套规则）
         val zone = schoolProfile().timeZoneId
-        val parsedEpochs = records.map { record ->
-            SchoolTime.parseWallClock(normalizeTime(record.timeText), zone)
+        val normalizedTimes = records.map { normalizeTime(it.timeText) }
+        val parsedEpochs = normalizedTimes.map { t ->
+            SchoolTime.parseWallClock(t, zone)
                 ?: System.currentTimeMillis()
         }
-        val minEpoch = (parsedEpochs.minOrNull() ?: 0L) - NOTIFICATION_MATCH_WINDOW_MS
-        val maxEpoch = (parsedEpochs.maxOrNull() ?: Long.MAX_VALUE) + NOTIFICATION_MATCH_WINDOW_MS
+        val minEpoch = (parsedEpochs.minOrNull() ?: 0L) - REFUND_MATCH_WINDOW_MS
+        val maxEpoch = (parsedEpochs.maxOrNull() ?: Long.MAX_VALUE) + REFUND_MATCH_WINDOW_MS
         // 只按账单覆盖的时间窗拉自动记账记录（通知 + 无障碍），避免被 all() 的 2000 条上限截断
         val autoEntries = db.autoEntriesBetween(minEpoch, maxEpoch)
 
@@ -972,9 +973,13 @@ class LedgerRepository(context: Context) {
         db.inTransaction {
             records.forEachIndexed { idx, record ->
                 val channelAccountId = channelAccountIdFor(record.platform) ?: return@forEachIndexed
-                val targetAccountId = resolvePaymentAccountId(channelAccountId, record.method)
+                val routedAccountId = resolvePaymentAccountId(channelAccountId, record.method)
+                // 内部划转（如零钱提现/充值）主记录固定落在渠道账户（微信零钱），银行卡作为对手腿配对入账
+                val targetAccountId = if (record.isTransfer) channelAccountId else routedAccountId
+                val timeText = normalizedTimes[idx]
                 val epoch = parsedEpochs[idx]
                 val isIncome = record.direction == BillImporter.Direction.INCOME
+                val isRefundRecord = isIncome && (record.kind.contains("退") || record.status.contains("退"))
                 val detailNote = formatPaymentNote(
                     paymentMethod = record.method,
                     productName = record.item,
@@ -983,14 +988,16 @@ class LedgerRepository(context: Context) {
 
                 val rawPeer = record.peer.ifBlank { record.item }
                 val learnedPeer = applyLearnedMerchant(rawPeer)
-                // 二层：能不能补全一条金额为 0 的「待确认」（红包/转账就是这种）
-                val pending = autoEntries.firstOrNull { n ->
-                    n.kind == KIND_NEEDS_REVIEW &&
-                        n.orderId !in consumedPending &&
-                        (n.accountId == channelAccountId || n.accountId == targetAccountId) &&
-                        n.amountCents == 0L &&
-                        kotlin.math.abs(n.epochMillis - epoch) <= NOTIFICATION_MATCH_WINDOW_MS
-                }
+                // 二层：能不能补全一条金额为 0 的「待确认」（红包/转账就是这种），按时间差最近匹配
+                val pending = autoEntries
+                    .filter { n ->
+                        n.kind == KIND_NEEDS_REVIEW &&
+                            n.orderId !in consumedPending &&
+                            (n.accountId == channelAccountId || n.accountId == targetAccountId) &&
+                            n.amountCents == 0L &&
+                            kotlin.math.abs(n.epochMillis - epoch) <= NOTIFICATION_MATCH_WINDOW_MS
+                    }
+                    .minByOrNull { kotlin.math.abs(it.epochMillis - epoch) }
                 if (pending != null) {
                     db.confirmEntry(
                         orderId = pending.orderId,
@@ -1016,23 +1023,28 @@ class LedgerRepository(context: Context) {
                     return@forEachIndexed
                 }
 
-                // 三层：和通知/无障碍抓到的同一笔比对（一对一消费，并用官方账单回填升级详情与银行卡归属账户）
-                val matchedAuto = autoEntries.firstOrNull { n ->
-                    n.orderId !in consumedNotifications &&
-                        n.orderId !in consumedPending &&
-                        n.kind != KIND_NEEDS_REVIEW &&
-                        (n.accountId == channelAccountId || n.accountId == targetAccountId) &&
-                        n.isIncome == isIncome &&
-                        n.amountCents == record.amountCents &&
-                        kotlin.math.abs(n.epochMillis - epoch) <= NOTIFICATION_MATCH_WINDOW_MS
-                }
+                // 三层：和通知/无障碍抓到的同一笔比对（按时间差最近一对一消费；退款通知常见延迟 >2h，放宽至 24h）
+                val matchedAuto = autoEntries
+                    .filter { n ->
+                        if (n.orderId in consumedNotifications || n.orderId in consumedPending) return@filter false
+                        if (n.kind == KIND_NEEDS_REVIEW) return@filter false
+                        if (n.accountId != channelAccountId && n.accountId != targetAccountId) return@filter false
+                        if (n.isIncome != isIncome || n.amountCents != record.amountCents) return@filter false
+                        val refundLike = isRefundRecord || (n.isIncome && (n.kind.contains("退") || n.rawText.contains("退") || n.note.contains("退")))
+                        val windowMs = if (refundLike) REFUND_MATCH_WINDOW_MS else NOTIFICATION_MATCH_WINDOW_MS
+                        kotlin.math.abs(n.epochMillis - epoch) <= windowMs
+                    }
+                    .minByOrNull { kotlin.math.abs(it.epochMillis - epoch) }
                 if (matchedAuto != null) {
                     consumedNotifications += matchedAuto.orderId
                     duplicateOfNotification++
+                    if (record.isTransfer && !matchedAuto.isTransfer) {
+                        db.markTransfer(listOf(matchedAuto.orderId), "bill-xfer-${billOrderId(record)}")
+                    }
                     val enriched = enrichExistingEntry(
                         existing = matchedAuto,
                         merchant = learnedPeer,
-                        paymentMethod = record.method,
+                        paymentMethod = if (record.isTransfer) "" else record.method,
                         productName = record.item,
                         extraNote = record.note,
                         kindHint = record.kind,
@@ -1042,35 +1054,78 @@ class LedgerRepository(context: Context) {
                 }
 
                 val orderId = billOrderId(record)
+                val transferGroupId = if (record.isTransfer) "bill-xfer-$orderId" else null
+                val counterAccountId = if (record.isTransfer && routedAccountId != channelAccountId) routedAccountId else null
                 val inserted = db.insert(
                     LedgerEntry(
                         orderId = orderId,
-                        timeText = normalizeTime(record.timeText),
+                        timeText = timeText,
                         epochMillis = epoch,
                         amountCents = record.amountCents,
                         isIncome = isIncome,
-                        kind = record.kind.ifBlank { "账单导入" },
-                        merchant = learnedPeer.ifBlank { "未知商户" },
+                        kind = record.kind.ifBlank { if (record.isTransfer) "内部转账" else "账单导入" },
+                        merchant = learnedPeer.ifBlank { if (record.isTransfer) record.kind.ifBlank { "内部转账" } else "未知商户" },
                         payName = record.method.ifBlank { record.kind },
                         balanceCents = 0,
-                        toAccount = "",
-                        category = resolveCategory(
-                            merchant = learnedPeer.ifBlank { record.peer + record.item },
-                            kind = record.kind,
-                            payName = record.method,
-                            toAccount = "",
-                            rawMerchant = rawPeer,
-                        ),
+                        toAccount = counterAccountId ?: "",
+                        category = if (record.isTransfer) {
+                            "充值"
+                        } else {
+                            resolveCategory(
+                                merchant = learnedPeer.ifBlank { record.peer + record.item },
+                                kind = record.kind,
+                                payName = record.method,
+                                toAccount = "",
+                                rawMerchant = rawPeer,
+                            )
+                        },
                         note = detailNote,
                         manual = false,
                         accountId = targetAccountId,
                         source = EntrySource.IMPORT,
-                        rawText = listOf(record.timeText, record.peer, record.item, record.status)
+                        rawText = listOf(timeText, record.peer, record.item, record.status)
                             .filter { it.isNotBlank() }
                             .joinToString(" | "),
+                        isTransfer = record.isTransfer,
+                        transferGroupId = transferGroupId,
                     ),
                 )
-                if (inserted) imported++ else alreadyImported++
+                if (inserted) {
+                    imported++
+                    // 若提现/充值命中的银行卡也在本机启用了自定义账户，同步写入对应对手腿保持两头平衡
+                    if (counterAccountId != null && transferGroupId != null) {
+                        val feeCents = if (!isIncome) extractServiceFeeCents(record.note) else 0L
+                        val counterAmount = (record.amountCents - feeCents).coerceAtLeast(0L)
+                        if (counterAmount > 0L) {
+                            db.insert(
+                                LedgerEntry(
+                                    orderId = "$orderId-pair",
+                                    timeText = timeText,
+                                    epochMillis = epoch,
+                                    amountCents = counterAmount,
+                                    isIncome = !isIncome,
+                                    kind = record.kind.ifBlank { "内部转账" },
+                                    merchant = if (!isIncome) "转入自 ${record.platform.label}" else "转出至 ${record.platform.label}",
+                                    payName = record.method.ifBlank { record.kind },
+                                    balanceCents = 0,
+                                    toAccount = channelAccountId,
+                                    category = "充值",
+                                    note = detailNote,
+                                    manual = false,
+                                    accountId = counterAccountId,
+                                    source = EntrySource.IMPORT,
+                                    rawText = listOf(timeText, record.kind, record.method, record.status)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" | "),
+                                    isTransfer = true,
+                                    transferGroupId = transferGroupId,
+                                ),
+                            )
+                        }
+                    }
+                } else {
+                    alreadyImported++
+                }
             }
         }
 
@@ -1089,14 +1144,14 @@ class LedgerRepository(context: Context) {
         )
     }
 
-    /** 账单里的时间各式各样，统一成 yyyy-MM-dd HH:mm:ss */
-    private fun normalizeTime(raw: String): String {
-        val t = raw.trim().replace('/', '-')
-        return when {
-            t.length >= 19 -> t.substring(0, 19)
-            t.length == 16 -> "$t:00"
-            else -> t
-        }
+    /** 账单里的时间各式各样（含 Excel 序列号日期），统一成 yyyy-MM-dd HH:mm:ss */
+    private fun normalizeTime(raw: String): String = BillImporter.normalizeBillTime(raw)
+
+    /** 提取微信零钱提现备注中的「服务费¥0.20」（未写明时返回 0） */
+    private fun extractServiceFeeCents(note: String): Long {
+        if (note.isBlank()) return 0L
+        val m = SERVICE_FEE_RE.find(note) ?: return 0L
+        return BillImporter.parseAmountCents(m.groupValues[1]) ?: 0L
     }
 
     private fun billOrderId(record: BillImporter.BillRecord): String {
@@ -3168,6 +3223,9 @@ class LedgerRepository(context: Context) {
 
         /** 账单导入时判断「这笔通知已经抓到了」的时间窗口 */
         private const val NOTIFICATION_MATCH_WINDOW_MS = 2 * 60 * 60 * 1000L
+        /** 退款类通知常见凌晨批处理延迟到达，账单导入去重窗口放宽至 24 小时 */
+        private const val REFUND_MATCH_WINDOW_MS = 24 * 60 * 60 * 1000L
+        private val SERVICE_FEE_RE = Regex("""服务费\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)""")
         /** 通知与无障碍支付成功页实时融合的时间窗口（±3 分钟） */
         private const val ACCESSIBILITY_FUSION_WINDOW_MS = 3 * 60 * 1000L
         /** 微信发红包/发转账自主记账与自身记录的防抖窗口（10 秒，避免连发两笔同金额被 3 分钟窗口吞掉） */

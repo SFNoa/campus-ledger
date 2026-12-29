@@ -58,15 +58,17 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/vnd.ms-excel" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:mimeType="application/octet-stream" />
-                <!-- 账单文件名带 .csv / .zip 时兜住（有些客户端把类型报成 octet-stream） -->
+                <!-- 账单文件名带 .csv / .xlsx / .zip 时兜住（有些客户端把类型报成 octet-stream） -->
                 <data android:host="*" />
                 <data android:pathPattern=".*\\.csv" />
+                <data android:pathPattern=".*\\.xlsx" />
                 <data android:pathPattern=".*\\.zip" />
             </intent-filter>
             <intent-filter>
@@ -74,6 +76,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/csv" />
                 <data android:mimeType="application/zip" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
             <!-- 系统分享小票/支付截图：直接送入 AI 识图记账 -->

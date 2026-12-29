@@ -234,4 +234,49 @@ class BillImporterTest {
         assertEquals("方向看收/支列", BillImporter.Direction.INCOME, record.direction)
         assertEquals("金额存正数", 8800L, record.amountCents)
     }
+
+    @Test
+    fun `Excel 浮点序列号日期和斜杠日期都能规范为标准墙上时间`() {
+        assertEquals("2026-12-01 00:04:54", BillImporter.normalizeBillTime("46357.00340277778"))
+        assertEquals("2026-12-13 18:01:07", BillImporter.normalizeBillTime("46369.75077546296"))
+        assertEquals("2026-08-05 09:05:03", BillImporter.normalizeBillTime("2026/8/5 9:5:3"))
+        assertEquals("2026-08-05 09:05:00", BillImporter.normalizeBillTime("2026-08-05 09:05"))
+    }
+
+    @Test
+    fun `微信中性划转仅放行影响零钱余额的提现充值零钱通，其余中性行保持跳过`() {
+        val result = BillImporter.parseText(
+            wechatBill(
+                "46357.00340277778,零钱提现,招商银行,/,/,¥200.20,招商银行储蓄卡(0101),提现已到账,T1,,服务费¥0.20",
+                "2026-12-02 10:00:00,零钱充值,招商银行,/,/,¥500.00,招商银行储蓄卡(9209),充值成功,T2,,",
+                "2026-12-03 10:00:00,转入零钱通,零钱通,/,/,¥100.00,零钱,已转入,T3,,",
+                "2026-12-04 10:00:00,转入零钱通,零钱通,/,/,¥300.00,招商银行储蓄卡(9209),已转入,T4,,",
+                "2026-12-05 10:00:00,零钱通转出,零钱通,/,/,¥80.00,零钱,已转出到零钱,T5,,",
+                "2026-12-06 10:00:00,商户消费,食堂,午餐,支出,¥15.00,零钱,支付成功,T6,,",
+            ),
+        )
+        assertEquals("4 条零钱划转 + 1 条消费（银行卡直转零钱通应跳过）", 5, result.records.size)
+        assertEquals(1, result.skippedRows)
+        // 统计口径 expenseCents / incomeCents 不把内部划转算进消费和收入
+        assertEquals(1500L, result.expenseCents)
+        assertEquals(0L, result.incomeCents)
+
+        val withdraw = result.records[0]
+        assertEquals("2026-12-01 00:04:54", withdraw.timeText)
+        assertEquals(BillImporter.Direction.EXPENSE, withdraw.direction)
+        assertTrue(withdraw.isTransfer)
+        assertEquals(20020L, withdraw.amountCents)
+
+        val recharge = result.records[1]
+        assertEquals(BillImporter.Direction.INCOME, recharge.direction)
+        assertTrue(recharge.isTransfer)
+
+        val toLqt = result.records[2]
+        assertEquals(BillImporter.Direction.EXPENSE, toLqt.direction)
+        assertTrue(toLqt.isTransfer)
+
+        val fromLqt = result.records[3]
+        assertEquals(BillImporter.Direction.INCOME, fromLqt.direction)
+        assertTrue(fromLqt.isTransfer)
+    }
 }

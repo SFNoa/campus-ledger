@@ -188,4 +188,84 @@ class XlsxReaderTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun `微信新版加密 zip 内嵌套 xlsx 且时间为 Excel 序列号时，输入正确密码能完整解析`() {
+        // 构造含 Excel 浮点日期数字单元格 (<c r="A2"><v>46357.00340277778</v></c>) 的真实 xlsx
+        val innerXlsx = File.createTempFile("wx-inner", ".xlsx").apply { delete() }
+        val outerZip = File.createTempFile("wx-outer", ".zip").apply { delete() }
+        try {
+            val sharedXml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <sst count="10" uniqueCount="10">
+                  <si><t>交易时间</t></si><si><t>交易类型</t></si><si><t>交易对方</t></si>
+                  <si><t>商品</t></si><si><t>收/支</t></si><si><t>金额(元)</t></si>
+                  <si><t>支付方式</t></si><si><t>当前状态</t></si><si><t>商户消费</t></si>
+                  <si><t>零钱</t></si>
+                </sst>
+            """.trimIndent()
+            val sheetXml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <worksheet><sheetData>
+                  <row r="1">
+                    <c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c>
+                    <c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c><c r="F1" t="s"><v>5</v></c>
+                    <c r="G1" t="s"><v>6</v></c><c r="H1" t="s"><v>7</v></c>
+                  </row>
+                  <row r="2">
+                    <c r="A2"><v>46357.00340277778</v></c>
+                    <c r="B2" t="s"><v>8</v></c>
+                    <c r="C2" t="inlineStr"><is><t>三食堂</t></is></c>
+                    <c r="D2" t="inlineStr"><is><t>晚餐</t></is></c>
+                    <c r="E2" t="inlineStr"><is><t>支出</t></is></c>
+                    <c r="F2" t="inlineStr"><is><t>¥18.50</t></is></c>
+                    <c r="G2" t="s"><v>9</v></c>
+                    <c r="H2" t="inlineStr"><is><t>支付成功</t></is></c>
+                  </row>
+                </sheetData></worksheet>
+            """.trimIndent()
+            val innerZip = ZipFile(innerXlsx)
+            fun addEntry(name: String, xml: String) {
+                innerZip.addStream(
+                    ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)),
+                    ZipParameters().apply { fileNameInZip = name },
+                )
+            }
+            addEntry("xl/workbook.xml", """<?xml version="1.0"?><workbook/>""")
+            addEntry("xl/sharedStrings.xml", sharedXml)
+            addEntry("xl/worksheets/sheet1.xml", sheetXml)
+
+            val encZip = ZipFile(outerZip, "654321".toCharArray())
+            encZip.addFile(
+                innerXlsx,
+                ZipParameters().apply {
+                    fileNameInZip = "微信支付账单流水文件(20261201-20261229).xlsx"
+                    isEncryptFiles = true
+                    encryptionMethod = net.lingala.zip4j.model.enums.EncryptionMethod.AES
+                },
+            )
+            val bytes = outerZip.readBytes()
+
+            assertTrue(
+                "没密码应提示输入密码",
+                BillFileReader.read("微信账单.zip", bytes, password = null) is BillFileReader.Result.NeedPassword,
+            )
+            assertTrue(
+                "错密码应提示重输密码",
+                BillFileReader.read("微信账单.zip", bytes, password = "000000") is BillFileReader.Result.NeedPassword,
+            )
+
+            val ok = BillFileReader.read("微信账单.zip", bytes, password = "654321")
+            assertTrue("正确密码应解出嵌套 xlsx 表格，实际：$ok", ok is BillFileReader.Result.Rows)
+            val rows = (ok as BillFileReader.Result.Rows).rows
+            val parsed = BillImporter.parseRows(rows)
+            assertEquals(1, parsed.records.size)
+            assertEquals("2026-12-01 00:04:54", parsed.records[0].timeText)
+            assertEquals(1850L, parsed.records[0].amountCents)
+            assertEquals("三食堂", parsed.records[0].peer)
+        } finally {
+            innerXlsx.delete()
+            outerZip.delete()
+        }
+    }
 }

@@ -42,6 +42,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 与正式版 com.morchid.ecardledger 并存安装，互不覆盖，便于真机 run-as 无损排查
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             // R8：代码压缩 + 资源压缩。
             // debug 包没开这些，Compose 也是未优化版本 —— 真机反馈的"滑动掉帧"很大一部分来自这里。

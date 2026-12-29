@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">我的账本·测试</string>
+    <string name="notification_service_label">我的账本·测试（支付通知）</string>
+    <string name="accessibility_service_label">我的账本·测试（支付页无障碍）</string>
+    <string name="widget_label">我的账本·测试 · 今日速览</string>
+</resources>

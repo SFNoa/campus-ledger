@@ -31,6 +31,26 @@ object BillImporter {
 
     enum class Direction { INCOME, EXPENSE, IGNORED }
 
+    enum class SkipReason(val label: String) {
+        SUMMARY_OR_EMPTY("汇总/说明行"),
+        NEUTRAL_OR_IGNORED("不计收支/中性交易"),
+        ZERO_OR_INVALID_AMOUNT("金额为0或无效"),
+        DEAD_STATUS("已关闭/已取消/失败"),
+        UNKNOWN_DIRECTION("收支方向无法识别"),
+    }
+
+    /** 跳过行的脱敏诊断摘要（不含交易对方/商品名/备注，便于核对余额差异） */
+    data class SkippedRowInfo(
+        val rowNumber: Int,
+        val reason: SkipReason,
+        val timeText: String,
+        val direction: String,
+        val amountCents: Long?,
+        val kind: String,
+        val method: String,
+        val status: String,
+    )
+
     data class BillRecord(
         val platform: Platform,
         val timeText: String,
@@ -44,6 +64,8 @@ object BillImporter {
         /** 交易单号 / 交易订单号 —— 去重键 */
         val orderId: String,
         val note: String,
+        /** 是否为影响账户余额的内部划转（如零钱提现 / 零钱充值 / 零钱↔零钱通）：不计收支统计但联动账户余额 */
+        val isTransfer: Boolean = false,
     )
 
     data class Result(
@@ -54,9 +76,11 @@ object BillImporter {
         /** 表头行本身，排查问题时看它最有用 */
         val headerLine: String,
         val warnings: List<String>,
+        /** 跳过行脱敏明细（默认空列表，兼容既有调用方） */
+        val skippedDetails: List<SkippedRowInfo> = emptyList(),
     ) {
-        val expenseCents: Long get() = records.filter { it.direction == Direction.EXPENSE }.sumOf { it.amountCents }
-        val incomeCents: Long get() = records.filter { it.direction == Direction.INCOME }.sumOf { it.amountCents }
+        val expenseCents: Long get() = records.filter { !it.isTransfer && it.direction == Direction.EXPENSE }.sumOf { it.amountCents }
+        val incomeCents: Long get() = records.filter { !it.isTransfer && it.direction == Direction.INCOME }.sumOf { it.amountCents }
     }
 
     // ------------------------------------------------------------ 列名（含别名）
@@ -131,6 +155,7 @@ object BillImporter {
         }
 
         val records = ArrayList<BillRecord>()
+        val skippedDetails = ArrayList<SkippedRowInfo>()
         var skipped = 0
 
         for (i in (headerIndex + 1) until rows.size) {
@@ -139,37 +164,85 @@ object BillImporter {
             // 「表格里有多少行被拒绝」的，掺进空行就没意义了
             if (cells.all { it.isBlank() }) continue
 
+            val rawTimeText = index.cell(cells, index.time)
+            val timeText = normalizeBillTime(rawTimeText)
             val direction = index.cell(cells, index.direction)
             val amountText = index.cell(cells, index.amount)
             val amountCents = parseAmountCents(amountText)
+            val kind = index.cell(cells, index.kind)
+            val peer = index.cell(cells, index.peer)
+            val item = index.cell(cells, index.item)
+            val method = index.cell(cells, index.method)
+            val status = index.cell(cells, index.status)
+
+            fun recordSkip(reason: SkipReason) {
+                skipped++
+                skippedDetails += SkippedRowInfo(
+                    rowNumber = i + 1,
+                    reason = reason,
+                    timeText = timeText,
+                    direction = direction,
+                    amountCents = amountCents,
+                    kind = kind,
+                    method = method,
+                    status = status,
+                )
+            }
 
             // 表尾的汇总行、说明行
-            if (direction.isBlank() && amountCents == null) { skipped++; continue }
-            if (direction.contains(IGNORED_DIRECTION)) { skipped++; continue }
-            if (amountCents == null || amountCents == 0L) { skipped++; continue }
+            if (direction.isBlank() && amountCents == null) { recordSkip(SkipReason.SUMMARY_OR_EMPTY); continue }
+            if (amountCents == null || amountCents == 0L) { recordSkip(SkipReason.ZERO_OR_INVALID_AMOUNT); continue }
+            if (DEAD_STATUS.any { status.contains(it) }) { recordSkip(SkipReason.DEAD_STATUS); continue }
 
-            val status = index.cell(cells, index.status)
-            if (DEAD_STATUS.any { status.contains(it) }) { skipped++; continue }
+            val isNeutralDir = direction.contains(IGNORED_DIRECTION) || direction == "/" || direction.contains("中性")
+            if (isNeutralDir) {
+                val transferDir = resolveNeutralBalanceTransferDirection(
+                    platform = platform,
+                    kind = kind,
+                    method = method,
+                    status = status,
+                    item = item,
+                )
+                if (transferDir != null) {
+                    records += BillRecord(
+                        platform = platform,
+                        timeText = timeText,
+                        direction = transferDir,
+                        amountCents = amountCents,
+                        kind = kind,
+                        peer = peer,
+                        item = item,
+                        method = method,
+                        status = status,
+                        orderId = index.cell(cells, index.order),
+                        note = index.cell(cells, index.note),
+                        isTransfer = true,
+                    )
+                } else {
+                    recordSkip(SkipReason.NEUTRAL_OR_IGNORED)
+                }
+                continue
+            }
 
             val dir = when {
                 direction.contains("收入") || direction.contains("收") && !direction.contains("支") -> Direction.INCOME
                 direction.contains("支出") || direction.contains("支") && !direction.contains("收") -> Direction.EXPENSE
                 else -> {
                     warnings += "第 ${i + 1} 行的收支写法看不懂：「$direction」，已跳过"
-                    skipped++
+                    recordSkip(SkipReason.UNKNOWN_DIRECTION)
                     continue
                 }
             }
 
             records += BillRecord(
                 platform = platform,
-                timeText = index.cell(cells, index.time),
+                timeText = timeText,
                 direction = dir,
                 amountCents = amountCents,
-                kind = index.cell(cells, index.kind),
-                peer = index.cell(cells, index.peer),
-                item = index.cell(cells, index.item),
-                method = index.cell(cells, index.method),
+                kind = kind,
+                peer = peer,
+                item = item,
+                method = method,
                 status = status,
                 orderId = index.cell(cells, index.order),
                 note = index.cell(cells, index.note),
@@ -186,6 +259,7 @@ object BillImporter {
             skippedRows = skipped,
             headerLine = header.joinToString(","),
             warnings = warnings,
+            skippedDetails = skippedDetails,
         )
     }
 
@@ -303,5 +377,104 @@ object BillImporter {
         val yuan = parts[0].toLongOrNull() ?: return null
         val fraction = parts.getOrNull(1)?.padEnd(2, '0')?.take(2)?.toLongOrNull() ?: 0L
         return Math.abs(yuan) * 100 + fraction
+    }
+
+    private val EXCEL_SERIAL_RE = Regex("""^\d{5}(?:\.\d+)?$""")
+    private val FLEX_DATETIME_RE = Regex("""^(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?.*$""")
+
+    /**
+     * 规范化账单时间文本为 `yyyy-MM-dd HH:mm:ss`：
+     *  - 兼容微信新版 `.xlsx` 单元格里的 Excel 浮点日期序列号（如 `46357.00340277778` → `2026-12-01 00:04:54`）；
+     *  - 兼容 `yyyy/M/d H:m:s` 或缺少秒数的写法。
+     */
+    internal fun normalizeBillTime(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        if (EXCEL_SERIAL_RE.matches(trimmed)) {
+            val serial = trimmed.toDoubleOrNull()
+            if (serial != null && serial in 20_000.0..100_000.0) {
+                val totalSeconds = Math.round(serial * 86_400.0)
+                val days = (totalSeconds / 86_400L).toInt()
+                val secOfDay = (totalSeconds % 86_400L).toInt()
+                val cal = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply {
+                    clear()
+                    set(1899, java.util.Calendar.DECEMBER, 30, 0, 0, 0)
+                    add(java.util.Calendar.DAY_OF_YEAR, days)
+                    add(java.util.Calendar.SECOND, secOfDay)
+                }
+                return String.format(
+                    java.util.Locale.US,
+                    "%04d-%02d-%02d %02d:%02d:%02d",
+                    cal.get(java.util.Calendar.YEAR),
+                    cal.get(java.util.Calendar.MONTH) + 1,
+                    cal.get(java.util.Calendar.DAY_OF_MONTH),
+                    cal.get(java.util.Calendar.HOUR_OF_DAY),
+                    cal.get(java.util.Calendar.MINUTE),
+                    cal.get(java.util.Calendar.SECOND),
+                )
+            }
+        }
+        val m = FLEX_DATETIME_RE.matchEntire(trimmed)
+        if (m != null) {
+            return String.format(
+                java.util.Locale.US,
+                "%04d-%02d-%02d %02d:%02d:%02d",
+                m.groupValues[1].toInt(),
+                m.groupValues[2].toInt(),
+                m.groupValues[3].toInt(),
+                m.groupValues[4].toInt(),
+                m.groupValues[5].toInt(),
+                m.groupValues[6].toIntOrNull() ?: 0,
+            )
+        }
+        val normalized = trimmed.replace('/', '-')
+        return when {
+            normalized.length >= 19 -> normalized.substring(0, 19)
+            normalized.length == 16 -> "$normalized:00"
+            else -> normalized
+        }
+    }
+
+    /**
+     * 识别微信/支付宝「不计收支 / 中性交易（/）」中真正改变本渠道余额（如微信零钱）的内部划转。
+     * 只放行语义明确、方向确定的划转类型；银行卡直转零钱通或泛称「转账(不计收支)」继续跳过。
+     */
+    internal fun resolveNeutralBalanceTransferDirection(
+        platform: Platform,
+        kind: String,
+        method: String,
+        status: String,
+        item: String,
+    ): Direction? {
+        val k = kind.trim()
+        val m = method.trim()
+        val s = status.trim()
+        val it = item.trim()
+        val combined = "$k $it $s"
+
+        // 1. 零钱提现 / 余额提现：明确从渠道余额转出到银行卡
+        if (k.contains("零钱提现") || (platform == Platform.ALIPAY && k.contains("提现") && (m.contains("余额") || m.isBlank()))) {
+            return Direction.EXPENSE
+        }
+        // 2. 零钱充值 / 余额充值：明确从银行卡转入渠道余额
+        if (k.contains("零钱充值") || (platform == Platform.ALIPAY && k.contains("充值") && (m.contains("余额") || s.contains("余额")))) {
+            return Direction.INCOME
+        }
+        // 3. 零钱 -> 零钱通：仅当支付方式是「零钱」（而非银行卡直购）时扣减微信零钱
+        if ((k.contains("转入零钱通") || k.contains("零钱通转入")) && m == "零钱") {
+            return Direction.EXPENSE
+        }
+        // 4. 零钱通 -> 零钱：仅当明确转出到「零钱」（不含银行卡/储蓄卡/信用卡）时增加微信零钱
+        if (k.contains("零钱通转出") || k.contains("从零钱通转出")) {
+            val isBank = m.contains("银行") || m.contains("卡") || combined.contains("银行卡")
+            if (!isBank && (m == "零钱" || combined.contains("到零钱") || combined.contains("至零钱"))) {
+                return Direction.INCOME
+            }
+        }
+        // 5. 零钱还信用卡：仅当支付方式为「零钱」时扣减微信零钱
+        if (k.contains("信用卡还款") && m == "零钱") {
+            return Direction.EXPENSE
+        }
+        return null
     }
 }
