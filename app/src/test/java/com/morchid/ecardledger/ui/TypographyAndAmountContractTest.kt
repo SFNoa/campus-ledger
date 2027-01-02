@@ -296,7 +296,7 @@ class TypographyAndAmountContractTest {
         // 可点列表覆盖月底无交易日（如 5 月 25 日周日）与有交易日（5 月 10 日）
         compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("5月25日"))
         compose.onNodeWithText("5月25日").performClick()
-        compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("当天无收支记录 · 保持零花销好习惯"))
-        compose.onNodeWithText("当天无收支记录 · 保持零花销好习惯").assertExists()
+        compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("当天无收支记录"))
+        compose.onNodeWithText("当天无收支记录").assertExists()
     }
 }

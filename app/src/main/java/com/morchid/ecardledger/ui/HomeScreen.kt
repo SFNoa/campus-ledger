@@ -303,7 +303,7 @@ internal fun AssetsCard(
         if (visibleAccounts.isEmpty()) {
             Spacer(Modifier.height(AkSpace.sm))
             Text(
-                "还没有账户。绑定校园卡、或在「我的 → 绑定中心」开启微信/支付宝。",
+                "还没有账户",
                 color = Ak.TextDim,
                 style = AkType.meta,
                 modifier = Modifier.padding(horizontal = AkLayout.pagePadding),
@@ -365,22 +365,21 @@ internal fun AssetsCard(
 
         Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
             if (!state.loggedIn) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(AkSpace.md))
                 Text(
-                    "校园卡还没绑定。绑定后余额和流水会自动同步进来；" +
-                        "不绑也能用手动记账、以及微信/支付宝的通知记账。",
+                    "校园卡还没绑定，绑定后自动同步余额与流水",
                     color = Ak.TextDim,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = AkType.meta,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(AkSpace.sm))
                 Button(onClick = onBindCampus) { Text("去绑定校园卡") }
             }
 
             if (hasUnfilledManual) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(AkSpace.sm))
                 Text(
-                    "微信/支付宝的余额要手动填：在「我的 → 绑定中心」里改。",
-                    style = MaterialTheme.typography.bodySmall,
+                    "微信/支付宝余额要手动填",
+                    style = AkType.meta,
                     color = Ak.TextFaint,
                 )
             }
@@ -854,11 +853,11 @@ internal fun CategoryPickerDialog(
                     )
                 }
                 if (entry.isTransfer) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(AkSpace.xs))
                     Text(
-                        "这是一笔内部转账，已计入账户余额但不计入收支统计。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "内部转账",
+                        style = AkType.meta,
+                        color = Ak.TextDim,
                     )
                 }
                 if (entry.rawText.isNotBlank()) {
@@ -1030,8 +1029,8 @@ internal fun CategoryPickerDialog(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text("标签（可多选）", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.height(AkSpace.sm))
+                        Text("标签", style = AkType.metaStrong)
                         Spacer(Modifier.height(4.dp))
                         Row(
                             Modifier
@@ -1110,14 +1109,11 @@ internal fun CategoryPickerDialog(
                     Spacer(Modifier.height(8.dp))
                 } else if (needsReview && onConfirmAmount != null) {
                     // 「待确认」的正确出路就是补全，而不是只能删掉
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(AkSpace.md))
                     Text(
-                        if (entry.source == EntrySource.ACCESSIBILITY) {
-                            "该笔记录金额受系统隐私保护未能自动读取，补充金额并选择收支方向即可入账（也可稍后导入官方账单自动补全）。"
-                        } else {
-                            "这条通知未包含金额，补充金额并选择收支方向即可入账，账户余额会自动更新。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
+                        "请补充金额与收支方向",
+                        style = AkType.meta,
+                        color = Ak.TextDim,
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1227,7 +1223,7 @@ internal fun CategoryPickerDialog(
                         }
                     } else {
                         // 二级分类按实际字条宽度流式排布，避免单个分类名内部换行
-                        Text("$top · 再选一层（可不选）", style = MaterialTheme.typography.labelLarge)
+                        Text(top, style = AkType.control)
                         Spacer(Modifier.height(6.dp))
                         FlowRow(
                             Modifier.fillMaxWidth(),
@@ -1321,7 +1317,7 @@ internal fun CategoryPickerDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("标签（可多选）", style = AkType.control)
+                            Text("标签", style = AkType.control)
                             TextButton(onClick = { addingTag = !addingTag }) {
                                 Text(if (addingTag) "收起" else "+ 新标签", style = AkType.metaStrong)
                             }
@@ -1390,7 +1386,7 @@ internal fun CategoryPickerDialog(
                 TextButton(onClick = { renaming = true }) { Text("改名称", color = Ak.accentText) }
             }
             if (onMarkTransfer != null) {
-                TextButton(onClick = onMarkTransfer) { Text("标记为内部转账 · 不计入收支", color = Ak.accentText) }
+                TextButton(onClick = onMarkTransfer) { Text("标为内部转账", color = Ak.accentText) }
             }
             if (onUnpair != null) {
                 TextButton(onClick = onUnpair) {

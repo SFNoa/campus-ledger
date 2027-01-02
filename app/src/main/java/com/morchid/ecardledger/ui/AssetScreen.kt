@@ -94,11 +94,11 @@ fun AssetScreen(
                 if (!hasArt) Spacer(Modifier.statusBarsPadding().height(AkSpace.md))
                 AssetBalance(state, accounts.size, totalCents, actions.onToggleBalanceHidden)
                 TodayTotalsBand(state.today)
-                Spacer(Modifier.height(AkSpace.lg))
+                Spacer(Modifier.height(AkSpace.xl))
                 TodayBlock(state, actions.onOpenEntry) { actions.onOpenLedger(null) }
                 BudgetBlock(state)
                 CategoryShareBlock(state.todayEntries)
-                Spacer(Modifier.height(AkLayout.sectionGap))
+                Spacer(Modifier.height(AkSpace.xxl))
                 AssetsCard(
                     state = state,
                     onBindCampus = actions.onOpenBindings,
@@ -306,7 +306,7 @@ private fun CategoryShareBlock(entries: List<LedgerEntry>) {
 
     val topItems = byCategory.take(5)
     val palette = AkChartPalette.colors
-    Spacer(Modifier.height(AkLayout.sectionGap))
+    Spacer(Modifier.height(AkSpace.xxl))
     Column(Modifier.fillMaxWidth()) {
         AkSectionHeader(title = "今日分类占比")
         Spacer(Modifier.height(AkSpace.sm))
@@ -368,7 +368,7 @@ private fun BudgetBlock(state: UiState) {
     val today = state.today
     val month = state.monthBudget
     if (!month.hasBudget && !today.hasBudget) return
-    Spacer(Modifier.height(AkLayout.sectionGap))
+    Spacer(Modifier.height(AkSpace.xxl))
     when {
         month.hasBudget -> MonthBudgetStatusCard(month)
         today.hasBudget -> BudgetStatusCard(today)
@@ -576,7 +576,7 @@ internal fun BudgetEditor(
     onSetBudgetMode: (Boolean) -> Unit,
     onSetMonthlyBudget: (String) -> Unit = {},
     onSetBudgetPeriod: (LedgerRepository.BudgetPeriod) -> Unit = {},
-    hint: String = "可选每日限额或月度总预算，保存后资产页会实时显示剩余进度。",
+    hint: String = "",
     embedded: Boolean = false,
 ) {
     val today = state.today
@@ -622,8 +622,10 @@ internal fun BudgetEditor(
                 if (state.monthlyBudgetSavedCents > 0L) onSetBudgetMode(true)
             }
         }
-        Spacer(Modifier.height(AkSpace.sm))
-        Text(hint, color = Ak.TextDim, style = AkType.meta)
+        if (hint.isNotBlank()) {
+            Spacer(Modifier.height(AkSpace.sm))
+            Text(hint, color = Ak.TextDim, style = AkType.meta)
+        }
 
         if (selectedMode == 1) {
             Spacer(Modifier.height(AkSpace.md))

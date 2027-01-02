@@ -489,7 +489,7 @@ fun LedgerScreen(
                         )
                     }
                     if (state.accounts.isNotEmpty()) {
-                        if (displayed == LedgerViewMode.LIST) Spacer(Modifier.height(AkSpace.sm))
+                        if (displayed == LedgerViewMode.LIST) Spacer(Modifier.height(AkSpace.md))
                         AccountChips(state, actions.onSelectAccount, actions.onToggleReviewOnly, allLabel = "全部账户")
                     }
                     Spacer(Modifier.height(AkSpace.lg))
@@ -666,7 +666,7 @@ fun LedgerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(AkSpace.lg),
                                 verticalArrangement = Arrangement.spacedBy(AkSpace.xs),
                             ) {
-                                Text("共 ${entryRows.size} 条 · 人民币", color = Ak.TextDim, style = AkType.meta)
+                                Text("共 ${entryRows.size} 条", color = Ak.TextDim, style = AkType.meta)
                                 AkFormattedAmount(
                                     cents = periodIncome,
                                     role = AkAmountRole.META_CURRENCY,
@@ -831,7 +831,7 @@ fun LedgerScreen(
                                             .padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.md),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text("当天无收支记录 · 保持零花销好习惯", color = Ak.TextDim, style = AkType.body)
+                                        Text("当天无收支记录", color = Ak.TextDim, style = AkType.body)
                                     }
                                 } else {
                                     dayEntries.forEachIndexed { idx, entry ->
@@ -857,7 +857,7 @@ fun LedgerScreen(
                                 .padding(vertical = AkSpace.xl),
                             contentAlignment = Alignment.Center,
                         ) {
-                            AkEmpty("当天无收支记录 · 保持零花销好习惯")
+                            AkEmpty("当天无收支记录")
                         }
                     }
                 } else {
@@ -879,13 +879,7 @@ fun LedgerScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         AkEmpty(
-                            if (activeFilterCount > 0) {
-                                "没有匹配当前搜索/筛选条件的流水，点「重置筛选」可查看全部。"
-                            } else if (state.loggedIn) {
-                                "还没有记录。\n绑定校园卡可以自动同步；也可以在「我的 → 绑定中心」\n开启微信/支付宝的通知记账，或者点底部「+」。"
-                            } else {
-                                "还没有记录。\n绑定校园卡可以自动同步；也可以先点底部「+」记一笔，\n或者在「我的 → 绑定中心」里开启微信/支付宝的通知记账。"
-                            },
+                            if (activeFilterCount > 0) "没有匹配的记录" else "还没有记录",
                         )
                     }
                 }

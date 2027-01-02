@@ -129,8 +129,7 @@ data class ProfileActions(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 /**
- * 头像：方舟那种**方形切角**头像框，而不是圆的。
- * 没有设置过就显示一个斜线占位块。
+ * 圆形头像：与全站平整账簿体系一致；未设置时以中性人像图标占位。
  */
 @Composable
 fun AvatarView(ref: String, size: androidx.compose.ui.unit.Dp) {
@@ -151,24 +150,25 @@ fun AvatarView(ref: String, size: androidx.compose.ui.unit.Dp) {
     Box(
         Modifier
             .size(size)
-            .clip(AkCutCorner(cut = 10.dp, topStart = false, topEnd = true, bottomStart = true))
+            .clip(CircleShape)
             .background(Ak.PanelHigh)
-            .border(
-                1.dp,
-                Ak.LineStrong,
-                AkCutCorner(cut = 10.dp, topStart = false, topEnd = true, bottomStart = true),
-            ),
+            .border(0.5.dp, Ak.Line, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         if (image != null) {
             Image(
                 bitmap = image,
-                contentDescription = "头像",
+                contentDescription = "更换头像",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            AkSlashes(count = 4, color = Ak.LineStrong)
+            Icon(
+                AppIcons.NavProfile,
+                contentDescription = "上传头像",
+                modifier = Modifier.size(size * 0.46f),
+                tint = Ak.TextFaint,
+            )
         }
     }
 }
@@ -277,12 +277,12 @@ fun ProfileScreen(
                 .verticalScroll(scrollState),
         ) {
 
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                // ---------------------------------------------- 1. 顶部极简名片（无框直铺画布，含快捷锁定）
+            Column(Modifier.fillMaxWidth().padding(vertical = AkSpace.sm)) {
+                // ---------------------------------------------- 1. 顶部极简名片（无框直铺画布，点击头像可换图）
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = AkLayout.pagePadding, vertical = 14.dp),
+                        .padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.md),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val avatarInteraction = remember { MutableInteractionSource() }
@@ -292,35 +292,18 @@ fun ProfileScreen(
                             indication = null,
                         ) { avatarPicker.launch(arrayOf("image/*")) },
                     ) {
-                        AvatarView(ref = state.avatarRef, size = 54.dp)
+                        AvatarView(ref = state.avatarRef, size = 52.dp)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            state.localUsername.ifBlank { "本机账号" },
-                            color = Ak.Text,
-                            style = AkType.sectionTitle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(AkSpace.xs))
-                        Text(
-                            "纯本地离线账号",
-                            color = Ak.TextFaint,
-                            style = AkType.meta,
-                        )
-                        Spacer(Modifier.height(AkSpace.xs))
-                        val changeInteraction = remember { MutableInteractionSource() }
-                        Text(
-                            if (state.avatarRef.isBlank()) "+ 上传头像" else "更换头像",
-                            color = Ak.accentText,
-                            style = AkType.metaStrong,
-                            modifier = Modifier.clickable(
-                                interactionSource = changeInteraction,
-                                indication = null,
-                            ) { avatarPicker.launch(arrayOf("image/*")) },
-                        )
-                    }
+                    Spacer(Modifier.width(AkSpace.md))
+                    Text(
+                        state.localUsername.ifBlank { "本机账号" },
+                        color = Ak.Text,
+                        style = AkType.sectionTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(AkSpace.sm))
                     OutlinedButton(
                         onClick = actions.onLock,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Ak.accentText),
@@ -329,7 +312,6 @@ fun ProfileScreen(
                         Text("立即锁定", style = AkType.control)
                     }
                 }
-                AkLine()
 
                 // ---------------------------------------------- 页内提示（仅存在消息/错误时显现的唯一焦点块）
                 (state.error ?: state.message)?.let { text ->
@@ -360,23 +342,23 @@ fun ProfileScreen(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(AkSpace.xxl))
 
-                // ---------------------------------------------- 2. 第一组：记账与预算（无框原生设置流）
+                // ---------------------------------------------- 2. 第一组：记账与预算（同组紧凑，跨组靠段距拉开）
                 ProfileGroupLabel("记账与预算")
                 Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
-                    // 账户与绑定中心（附 4 渠道紧凑状态点，一眼看清无需展开大卡片）
                     ProfileMenuRow(
                         title = "账户与绑定中心",
-                        value = "管理",
+                        value = "",
                         icon = AppIcons.CreditCard,
                         onClick = actions.onOpenBindings,
                         subtitle = {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
+                                    .padding(start = 32.dp)
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(AkSpace.md),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 ChannelDot("校园卡", state.loggedIn)
@@ -386,20 +368,19 @@ fun ProfileScreen(
                             }
                         },
                     )
-                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
+                    AkInsetDivider(startIndent = 32.dp, endIndent = 0.dp)
                     ProfileMenuRow(
                         title = "自动记账引导",
                         value = when {
                             state.accessibilityConnected -> "无障碍运行中"
                             state.notificationAccessGranted -> "通知已开启"
-                            else -> "去设置"
+                            else -> "未开启"
                         },
                         valueHighlight = state.accessibilityConnected || state.notificationAccessGranted,
                         icon = AppIcons.Bell,
                         onClick = actions.onOpenNotificationSetup,
                     )
-                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
-                    // 花费方式与预算
+                    AkInsetDivider(startIndent = 32.dp, endIndent = 0.dp)
                     ProfileMenuRow(
                         title = "花费方式与预算",
                         value = budgetSummary,
@@ -408,22 +389,19 @@ fun ProfileScreen(
                         onClick = { toggle(ProfileSection.BUDGET) },
                     )
                     AkExpandableVisibility(expandedSection == ProfileSection.BUDGET) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Spacer(Modifier.height(8.dp))
+                        Column(Modifier.fillMaxWidth().padding(top = AkSpace.xs, bottom = AkSpace.lg)) {
                             BudgetEditor(
                                 state = state,
                                 onSetBudget = actions.onSetBudget,
                                 onSetBudgetMode = actions.onSetBudgetMode,
                                 onSetMonthlyBudget = actions.onSetMonthlyBudget,
                                 onSetBudgetPeriod = actions.onSetBudgetPeriod,
-                                hint = "可选每日计划或月度总预算，保存后资产页会实时显示剩余进度。",
+                                hint = "",
                                 embedded = true,
                             )
-                            Spacer(Modifier.height(10.dp))
                         }
                     }
-                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
-                    // 分类与自定义标签
+                    AkInsetDivider(startIndent = 32.dp, endIndent = 0.dp)
                     ProfileMenuRow(
                         title = "分类与自定义标签",
                         value = tagsCatsSummary,
@@ -432,8 +410,7 @@ fun ProfileScreen(
                         onClick = { toggle(ProfileSection.TAGS_CATS) },
                     )
                     AkExpandableVisibility(expandedSection == ProfileSection.TAGS_CATS) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Spacer(Modifier.height(8.dp))
+                        Column(Modifier.fillMaxWidth().padding(top = AkSpace.xs, bottom = AkSpace.lg)) {
                             CategoryAndTagManagerPanel(
                                 customCategories = state.customCategories,
                                 userTags = state.userTags,
@@ -443,19 +420,15 @@ fun ProfileScreen(
                                 onRemoveUserTag = actions.onRemoveUserTag,
                                 embedded = true,
                             )
-                            Spacer(Modifier.height(10.dp))
                         }
                     }
                 }
 
-                Spacer(Modifier.height(22.dp))
-                AkLine()
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(AkSpace.xxl))
 
-                // ---------------------------------------------- 3. 第二组：外观、AI 与安全（无框原生设置流）
-                ProfileGroupLabel("外观、AI 与安全")
+                // ---------------------------------------------- 3. 第二组：外观与智能
+                ProfileGroupLabel("外观与智能")
                 Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
-                    // 外观与主题
                     ProfileMenuRow(
                         title = "外观与主题",
                         value = themeSummary,
@@ -464,8 +437,7 @@ fun ProfileScreen(
                         onClick = { toggle(ProfileSection.THEME) },
                     )
                     AkExpandableVisibility(expandedSection == ProfileSection.THEME) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Spacer(Modifier.height(8.dp))
+                        Column(Modifier.fillMaxWidth().padding(top = AkSpace.xs, bottom = AkSpace.lg)) {
                             ThemeSettingsBody(
                                 state = state,
                                 onApplyBrandTheme = actions.onApplyBrandTheme,
@@ -476,13 +448,11 @@ fun ProfileScreen(
                                 onResetHeroImages = actions.onResetHeroImages,
                                 onResetDefaultTheme = actions.onResetDefaultTheme,
                             )
-                            Spacer(Modifier.height(10.dp))
                         }
                     }
 
-                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
+                    AkInsetDivider(startIndent = 32.dp, endIndent = 0.dp)
 
-                    // 配置大模型 API（AI 记账与时段分析入口已移至「记一笔」与「统计」顶部）
                     ProfileMenuRow(
                         title = "配置大模型 API",
                         value = aiSummary,
@@ -492,8 +462,7 @@ fun ProfileScreen(
                         onClick = { toggle(ProfileSection.AI_CONFIG) },
                     )
                     AkExpandableVisibility(expandedSection == ProfileSection.AI_CONFIG) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Spacer(Modifier.height(8.dp))
+                        Column(Modifier.fillMaxWidth().padding(top = AkSpace.xs, bottom = AkSpace.lg)) {
                             GeminiConfigPanel(
                                 state = state,
                                 onOpenAiEntry = actions.onOpenAiEntry,
@@ -502,23 +471,24 @@ fun ProfileScreen(
                                 onTestConnection = actions.onTestGeminiConnection,
                                 embedded = true,
                             )
-                            Spacer(Modifier.height(10.dp))
                         }
                     }
+                }
 
-                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
+                Spacer(Modifier.height(AkSpace.xxl))
 
-                    // 账单导入与离线备份
+                // ---------------------------------------------- 4. 第三组：数据与安全
+                ProfileGroupLabel("数据与安全")
+                Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
                     ProfileMenuRow(
                         title = "账单导入与离线备份",
-                        value = "导入 / CSV / 加密",
+                        value = "",
                         icon = AppIcons.Download,
                         expanded = expandedSection == ProfileSection.BACKUP,
                         onClick = { toggle(ProfileSection.BACKUP) },
                     )
                     AkExpandableVisibility(expandedSection == ProfileSection.BACKUP) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Spacer(Modifier.height(8.dp))
+                        Column(Modifier.fillMaxWidth().padding(top = AkSpace.xs, bottom = AkSpace.lg)) {
                             DataBackupPanel(
                                 busy = state.backupBusy,
                                 onOpenImport = actions.onOpenImport,
@@ -527,23 +497,20 @@ fun ProfileScreen(
                                 onRestoreEncryptedBackup = actions.onRestoreEncryptedBackup,
                                 embedded = true,
                             )
-                            Spacer(Modifier.height(10.dp))
                         }
                     }
 
-                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
+                    AkInsetDivider(startIndent = 32.dp, endIndent = 0.dp)
 
-                    // 修改密码
                     ProfileMenuRow(
                         title = "修改密码",
-                        value = "本机锁屏",
+                        value = "",
                         icon = AppIcons.Lock,
                         expanded = expandedSection == ProfileSection.PASSWORD,
                         onClick = { toggle(ProfileSection.PASSWORD) },
                     )
                     AkExpandableVisibility(expandedSection == ProfileSection.PASSWORD) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Spacer(Modifier.height(8.dp))
+                        Column(Modifier.fillMaxWidth().padding(top = AkSpace.xs, bottom = AkSpace.lg)) {
                             OutlinedTextField(
                                 value = oldPassword,
                                 onValueChange = { oldPassword = it },
@@ -557,7 +524,7 @@ fun ProfileScreen(
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(AkSpace.sm))
                             OutlinedTextField(
                                 value = newPassword,
                                 onValueChange = { newPassword = it },
@@ -571,7 +538,7 @@ fun ProfileScreen(
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(AkSpace.sm))
                             OutlinedTextField(
                                 value = confirmPassword,
                                 onValueChange = { confirmPassword = it },
@@ -585,7 +552,7 @@ fun ProfileScreen(
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(AkSpace.md))
                             Row2(
                                 left = {
                                     Button(
@@ -607,19 +574,18 @@ fun ProfileScreen(
                                     ) { Text("取消") }
                                 },
                             )
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(AkSpace.xs))
                             Text(
-                                "纯本地账号不支持找回密码，修改后请妥善记住。",
-                                style = MaterialTheme.typography.bodySmall,
+                                "本地账号不支持找回密码，请妥善记住",
+                                style = AkType.meta,
                                 color = Ak.TextDim,
                             )
-                            Spacer(Modifier.height(8.dp))
                         }
                     }
                 }
 
                 // ---------------------------------------------- 底部协议
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(AkSpace.xxl))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -637,7 +603,7 @@ fun ProfileScreen(
                     LegalDialog(doc = doc, onDismiss = { legalDoc = null })
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(AkSpace.xl))
             }
         }
 
@@ -667,7 +633,7 @@ private fun ProfileGroupLabel(title: String) {
         color = Ak.TextFaint,
         style = AkType.metaStrong,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = AkLayout.pagePadding, bottom = AkSpace.sm),
+        modifier = Modifier.padding(start = AkLayout.pagePadding, bottom = AkSpace.xs),
     )
 }
 
@@ -716,7 +682,7 @@ private fun ProfileMenuRow(
             else AkDisclosure(expanded)
         }
         if (subtitle != null) {
-            Spacer(Modifier.height(AkSpace.sm))
+            Spacer(Modifier.height(AkSpace.xs))
             subtitle()
         }
     }
@@ -752,7 +718,7 @@ private fun ThemeSettingsBody(
     onResetDefaultTheme: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        Text("AI 品牌主题套装（一键换肤）", color = Ak.Text, style = AkType.control)
+        Text("品牌主题", color = Ak.TextDim, style = AkType.metaStrong)
         Spacer(Modifier.height(AkSpace.sm))
         Row(
             Modifier
@@ -765,65 +731,56 @@ private fun ThemeSettingsBody(
             BrandThemePreset.entries.forEach { preset ->
                 val selected = activeAccentName == preset.accent.name && activeBaseName == preset.base.name
                 val interaction = remember { MutableInteractionSource() }
-                val cardShape = RoundedCornerShape(AkRadius.card)
-                Column(
+                val tileShape = RoundedCornerShape(AkRadius.control)
+                Row(
                     Modifier
-                        .width(128.dp)
-                        .clip(cardShape)
-                        .background(Ak.PanelHigh)
+                        .clip(tileShape)
+                        .background(if (selected) Ak.PanelHigh else Color.Transparent)
                         .border(
-                            width = if (selected) 1.6.dp else 1.dp,
+                            width = if (selected) 1.5.dp else 0.5.dp,
                             brush = if (selected) {
                                 Brush.linearGradient(preset.style.gradientColors)
                             } else {
                                 SolidColor(Ak.Line)
                             },
-                            shape = cardShape,
+                            shape = tileShape,
                         )
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
                         ) { onApplyBrandTheme(preset) }
+                        .sizeIn(minHeight = AkLayout.touch)
                         .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(AkRadius.chip))
-                                .background(Brush.linearGradient(preset.style.gradientColors)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BrandEmblem(
-                                style = preset.style,
-                                size = 12.dp,
-                                brush = SolidColor(Color.White),
-                            )
-                        }
-                        Spacer(Modifier.width(AkSpace.xs))
-                        Text(
-                            preset.label,
-                            color = Ak.Text,
-                            style = AkType.metaStrong,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Box(
+                        Modifier
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(AkRadius.chip))
+                            .background(Brush.linearGradient(preset.style.gradientColors)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BrandEmblem(
+                            style = preset.style,
+                            size = 11.dp,
+                            brush = SolidColor(Color.White),
                         )
                     }
-                    Spacer(Modifier.height(AkSpace.xs))
+                    Spacer(Modifier.width(AkSpace.sm))
                     Text(
-                        preset.subtitle,
-                        color = Ak.TextFaint,
-                        style = AkType.meta,
+                        preset.label,
+                        color = Ak.Text,
+                        style = AkType.metaStrong,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(AkSpace.md))
+        Spacer(Modifier.height(AkSpace.xl))
 
-        Text("底色", color = Ak.Text, style = AkType.control)
+        Text("底色", color = Ak.TextDim, style = AkType.metaStrong)
         Spacer(Modifier.height(AkSpace.sm))
         Row(
             Modifier
@@ -837,9 +794,9 @@ private fun ThemeSettingsBody(
                 ThemeTile(option.label, option, Ak.accent, selected) { onSetThemeBase(option.name) }
             }
         }
-        Spacer(Modifier.height(AkSpace.md))
+        Spacer(Modifier.height(AkSpace.xl))
 
-        Text("主题色", color = Ak.Text, style = AkType.control)
+        Text("主题色", color = Ak.TextDim, style = AkType.metaStrong)
         Spacer(Modifier.height(AkSpace.sm))
         Row(
             Modifier
@@ -853,9 +810,9 @@ private fun ThemeSettingsBody(
                 ThemeTile(option.label, Ak.base, option.color, selected) { onSetThemeAccent(option.name) }
             }
         }
-        Spacer(Modifier.height(AkSpace.md))
+        Spacer(Modifier.height(AkSpace.xl))
 
-        Text("顶部图片", color = Ak.Text, style = AkType.control)
+        Text("顶部图片", color = Ak.TextDim, style = AkType.metaStrong)
         Spacer(Modifier.height(AkSpace.sm))
         Row(
             Modifier
@@ -988,27 +945,20 @@ private fun CategoryAndTagManagerPanel(
                 Spacer(Modifier.width(AkSpace.sm))
                 Text("分类与自定义标签", color = Ak.Text, style = AkType.sectionTitle)
             }
-            Spacer(Modifier.height(AkSpace.xs))
+            Spacer(Modifier.height(AkSpace.sm))
         }
-        Text(
-            "内置已细化 12 大类、50+ 子类；可再补充自定义分类与 #标签，记账和筛选时随时可用。",
-            color = Ak.TextDim,
-            style = AkType.meta,
-        )
-
-        Spacer(Modifier.height(AkSpace.md))
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("自定义标签（点按移除）", color = Ak.Text, style = AkType.control)
+            Text("自定义标签", color = Ak.TextDim, style = AkType.metaStrong)
             TextButton(onClick = { addingTag = !addingTag }) {
                 Text(if (addingTag) "收起" else "+ 新增标签", color = Ak.accentText, style = AkType.metaStrong)
             }
         }
         if (userTags.isEmpty()) {
-            Text("暂无预设标签，点右上角「+ 新增标签」添加。", color = Ak.TextFaint, style = AkType.meta)
+            Text("暂无标签", color = Ak.TextFaint, style = AkType.meta)
         } else {
             FlowRow(
                 Modifier.fillMaxWidth(),
@@ -1019,7 +969,7 @@ private fun CategoryAndTagManagerPanel(
                     val inter = remember { MutableInteractionSource() }
                     Box(
                         Modifier
-                            .background(Ak.PanelHigh)
+                            .background(Ak.PanelHigh, RoundedCornerShape(AkRadius.chip))
                             .clickable(interactionSource = inter, indication = null) {
                                 onRemoveUserTag(tag)
                             }
@@ -1059,22 +1009,20 @@ private fun CategoryAndTagManagerPanel(
             }
         }
 
-        Spacer(Modifier.height(AkSpace.md))
-        AkLine()
-        Spacer(Modifier.height(AkSpace.sm))
+        Spacer(Modifier.height(AkSpace.xl))
 
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("自定义分类（点按移除）", color = Ak.Text, style = AkType.control)
+            Text("自定义分类", color = Ak.TextDim, style = AkType.metaStrong)
             TextButton(onClick = { addingCat = !addingCat }) {
                 Text(if (addingCat) "收起" else "+ 新增分类", color = Ak.accentText, style = AkType.metaStrong)
             }
         }
         if (customCategories.isEmpty()) {
-            Text("尚未添加自定义分类，可扩充一级分类或给已有分类加子类。", color = Ak.TextFaint, style = AkType.meta)
+            Text("暂无自定义分类", color = Ak.TextFaint, style = AkType.meta)
         } else {
             FlowRow(
                 Modifier.fillMaxWidth(),
@@ -1085,7 +1033,7 @@ private fun CategoryAndTagManagerPanel(
                     val inter = remember { MutableInteractionSource() }
                     Box(
                         Modifier
-                            .background(Ak.PanelHigh)
+                            .background(Ak.PanelHigh, RoundedCornerShape(AkRadius.chip))
                             .clickable(interactionSource = inter, indication = null) {
                                 onRemoveCustomCategory(cat)
                             }
@@ -1098,7 +1046,7 @@ private fun CategoryAndTagManagerPanel(
         }
         if (addingCat) {
             Spacer(Modifier.height(AkSpace.sm))
-            Text("归属到已有大类（可选，不选则新建一级大类）：", color = Ak.TextDim, style = AkType.meta)
+            Text("归属大类", color = Ak.TextDim, style = AkType.meta)
             Spacer(Modifier.height(AkSpace.xs))
             Row(
                 Modifier
@@ -1110,7 +1058,7 @@ private fun CategoryAndTagManagerPanel(
                 val newInter = remember { MutableInteractionSource() }
                 Box(
                     Modifier
-                        .background(akChipBackground(newSel))
+                        .background(akChipBackground(newSel), RoundedCornerShape(AkRadius.chip))
                         .clickable(interactionSource = newInter, indication = null) {
                             selectedParentCat = ""
                         }
@@ -1123,7 +1071,7 @@ private fun CategoryAndTagManagerPanel(
                     val inter = remember { MutableInteractionSource() }
                     Box(
                         Modifier
-                            .background(akChipBackground(sel))
+                            .background(akChipBackground(sel), RoundedCornerShape(AkRadius.chip))
                             .clickable(interactionSource = inter, indication = null) {
                                 selectedParentCat = parent
                             }
@@ -1133,7 +1081,7 @@ private fun CategoryAndTagManagerPanel(
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(AkSpace.sm))
             if (selectedParentCat.isEmpty()) {
                 OutlinedTextField(
                     value = topCatInput,
@@ -1142,7 +1090,7 @@ private fun CategoryAndTagManagerPanel(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(AkSpace.sm))
             }
             Row(
                 Modifier.fillMaxWidth(),
@@ -1253,14 +1201,8 @@ private fun DataBackupPanel(
                 Spacer(Modifier.width(AkSpace.sm))
                 Text("数据导出与离线备份", color = Ak.Text, style = AkType.sectionTitle)
             }
-            Spacer(Modifier.height(AkSpace.xs))
+            Spacer(Modifier.height(AkSpace.sm))
         }
-        Text(
-            "纯离线保存与换机迁移：支持标准 CSV 表格，以及 AES-256 口令加密全量备份（含账目、账户、标签、自定义分类与院校，不含登录密码与校园卡凭据）。",
-            color = Ak.TextDim,
-            style = AkType.meta,
-        )
-        Spacer(Modifier.height(AkSpace.md))
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
@@ -1309,9 +1251,9 @@ private fun DataBackupPanel(
 
         AkExpandableVisibility(mode == "backup") {
             Column(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.height(AkSpace.md))
+                Spacer(Modifier.height(AkSpace.lg))
                 Text(
-                    "请为这份备份文件设置一个加密密码（至少 ${BackupManager.MIN_PASSWORD_LENGTH} 位），换机恢复时需要输入同一密码：",
+                    "设置至少 ${BackupManager.MIN_PASSWORD_LENGTH} 位备份密码，恢复时需输入同一密码",
                     color = Ak.TextDim,
                     style = AkType.meta,
                 )
@@ -1390,12 +1332,12 @@ private fun DataBackupPanel(
                 if (restoreMode == BackupManager.RestoreMode.REPLACE) {
                     Spacer(Modifier.height(AkSpace.xs))
                     Text(
-                        "注意：覆盖恢复会清空本机当前所有账目与账户，再用备份文件完整替换（不会改你的本机登录密码）。",
+                        "覆盖恢复会清空本机当前账目与账户并完整替换，不影响登录密码。",
                         color = MaterialTheme.colorScheme.error,
                         style = AkType.meta,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(AkSpace.sm))
                 OutlinedTextField(
                     value = restorePwd,
                     onValueChange = { restorePwd = it; localError = null },
@@ -1490,47 +1432,38 @@ private fun GeminiConfigPanel(
             }
             Spacer(Modifier.height(AkSpace.xs))
         }
-        Text(
-            if (state.geminiConfigured) {
-                "当前：$savedPresetLabel · ${state.geminiModel}（${state.geminiKeyMasked.ifBlank { "已加密保存" }}）"
-            } else {
-                "可选功能：可接入 Gemini / DeepSeek / 通义千问 / Kimi / 智谱 / OpenAI 等任意兼容 API Key。"
-            },
-            color = Ak.TextDim,
-            style = AkType.meta,
-        )
-        Spacer(Modifier.height(AkSpace.xs))
-        Text(
-            "隐私边界：仅手动点击时联网；API Key 走系统 Keystore AES-GCM 加密，绝不写入备份或日志；Gemini 协议强制 store=false。",
-            color = Ak.TextFaint,
-            style = AkType.meta,
-        )
-        if (!embedded) {
+        if (state.geminiConfigured) {
+            Text(
+                "$savedPresetLabel · ${state.geminiModel}（${state.geminiKeyMasked.ifBlank { "已保存" }}）",
+                color = Ak.TextDim,
+                style = AkType.meta,
+            )
             Spacer(Modifier.height(AkSpace.md))
+        }
+        if (!embedded) {
+            Spacer(Modifier.height(AkSpace.sm))
             Button(
                 onClick = onOpenAiEntry,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("打开 AI 助手（智能记账 / 时段账单分析）")
+                Text("打开 AI 助手")
             }
             Spacer(Modifier.height(AkSpace.sm))
             OutlinedButton(
                 onClick = { expanded = !expanded },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (expanded) "收起 AI 模型配置" else "配置大模型 API")
+                Text(if (expanded) "收起配置" else "配置大模型 API")
             }
         }
 
         AkExpandableVisibility(expanded) {
             Column(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.height(AkSpace.md))
                 if (!embedded) {
-                    AkLine()
-                    Spacer(Modifier.height(AkSpace.md))
+                    Spacer(Modifier.height(AkSpace.lg))
                 }
 
-                Text("选择服务商（各厂商密钥独立加密保存）", color = Ak.TextDim, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                Text("服务商", color = Ak.TextDim, style = AkType.metaStrong)
                 Spacer(Modifier.height(AkSpace.sm))
                 val selectedProviderHasKey = selectedProviderId in state.configuredAiProviders ||
                     (state.geminiConfigured && selectedProviderId == state.geminiProviderId)
@@ -1558,17 +1491,15 @@ private fun GeminiConfigPanel(
                         )
                     }
                 }
-                Spacer(Modifier.height(AkSpace.xs))
-                Text(currentPreset.hint, color = Ak.TextFaint, style = AkType.meta)
 
-                Spacer(Modifier.height(AkSpace.md))
+                Spacer(Modifier.height(AkSpace.lg))
                 OutlinedTextField(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
                     label = {
                         Text(
                             if (selectedProviderHasKey) {
-                                "${currentPreset.label} API Key（已存，留空保留）"
+                                "${currentPreset.label} API Key（留空保留）"
                             } else {
                                 "${currentPreset.label} API Key"
                             },
@@ -1605,8 +1536,8 @@ private fun GeminiConfigPanel(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Spacer(Modifier.height(AkSpace.md))
-                Text("模型名称（可点选或自由输入）", color = Ak.TextDim, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(AkSpace.xl))
+                Text("模型", color = Ak.TextDim, style = AkType.metaStrong)
                 Spacer(Modifier.height(AkSpace.sm))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
@@ -1631,8 +1562,8 @@ private fun GeminiConfigPanel(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Spacer(Modifier.height(AkSpace.md))
-                Text("接口协议", color = Ak.TextDim, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(AkSpace.xl))
+                Text("接口协议", color = Ak.TextDim, style = AkType.metaStrong)
                 Spacer(Modifier.height(AkSpace.sm))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),

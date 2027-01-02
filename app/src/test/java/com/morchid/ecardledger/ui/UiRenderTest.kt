@@ -395,7 +395,7 @@ class UiRenderTest {
         compose.onNodeWithText("¥200.00").assertIsDisplayed()
         compose.onNodeWithText("¥182.50").assertIsDisplayed()
         compose.onNodeWithText("每日支出").assertIsDisplayed()
-        compose.onNodeWithText("分类占比（仅支出）").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("分类占比").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("余额趋势").performScrollTo().assertIsDisplayed()
     }
 
@@ -579,7 +579,9 @@ class UiRenderTest {
         )
         compose.setContent { EcardLedgerTheme { TestHome(accountState(list)) } }
         compose.onNodeWithText("统计").performClick()
-        compose.onNodeWithText("已排除 1 笔内部转账，避免同一笔钱被算两次").assertExists()
+        // 内部转账（4.00）不计入支出汇总（仍为 17.50），且不再展示冗余的“已排除内部转账”小字说明
+        compose.onAllNodesWithText("¥17.50")[0].assertIsDisplayed()
+        compose.onNodeWithText("已排除", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -600,8 +602,8 @@ class UiRenderTest {
         compose.onNodeWithText("还没开启通知使用权", substring = true).assertExists()
         compose.onNodeWithText("去开启通知使用权").assertExists()
         compose.onNodeWithText("看文字步骤", substring = true).assertExists()
-        // 渠道开关和余额已经挪到绑定中心，这一页只留权限/教程/自检/配对
-        compose.onNodeWithText("请到「绑定中心」", substring = true).assertExists()
+        compose.onNodeWithText("支付页无障碍读取").assertExists()
+        compose.onNodeWithText("后台保活").assertExists()
     }
 
     @Test
@@ -620,7 +622,7 @@ class UiRenderTest {
             }
         }
         compose.onNodeWithText("通知使用权已开启", substring = true).assertExists()
-        compose.onNodeWithText("功能自检、白名单与排查工具").performScrollTo().performClick()
+        compose.onNodeWithText("自检与排查").performScrollTo().performClick()
         compose.onNodeWithText("重新扫描内部转账").performScrollTo().assertExists()
     }
 
@@ -918,8 +920,8 @@ class UiRenderTest {
                 )
             }
         }
-        compose.onNodeWithText("功能自检、白名单与排查工具").performScrollTo().performClick()
-        compose.onNodeWithText("支付通知的来源白名单").performScrollTo().assertExists()
+        compose.onNodeWithText("自检与排查").performScrollTo().performClick()
+        compose.onNodeWithText("支付通知白名单").performScrollTo().assertExists()
         compose.onNodeWithContentDescription("移除微信支付").performScrollTo().assertExists()
         compose.onNodeWithContentDescription("移除支付宝").performScrollTo().assertExists()
         compose.onNodeWithText("通知诊断").performScrollTo().assertExists()
@@ -1041,7 +1043,7 @@ class UiRenderTest {
                 )
             }
         }
-        compose.onNodeWithText("免密支付商户补全（三层离线增强）").performScrollTo().performClick()
+        compose.onNodeWithText("免密支付商户补全").performScrollTo().performClick()
         compose.onNodeWithText("去开启使用情况访问").performScrollTo().performClick()
         assertEquals(1, openedUsage)
     }
@@ -1161,8 +1163,7 @@ class UiRenderTest {
         compose.onNodeWithText("切换品牌").performScrollTo().performClick()
         compose.onNodeWithText("vivo/iQOO").performClick()
         compose.onNodeWithText("当前系统教程：vivo / iQOO OriginOS", substring = true).assertExists()
-        // 切到第 2 步查看 vivo 专属无障碍路径
-        compose.onNodeWithText("支付页无障碍读取").performScrollTo().performClick()
+        // 无障碍开启路径直接平铺展示，无需点开折叠向导
         compose.onNodeWithText("已下载的服务", substring = true).performScrollTo().assertExists()
     }
 
@@ -1405,7 +1406,7 @@ class UiRenderTest {
         org.junit.Assert.assertTrue("选中星云/星辉应激活 Ak.isGeminiStyle", Ak.isGeminiStyle)
         assertEquals(AkVisualStyle.GEMINI, Ak.visualStyle)
         compose.onNodeWithText("外观与主题").performScrollTo().performClick()
-        compose.onNodeWithText("AI 品牌主题套装（一键换肤）").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("品牌主题").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Gemini 星辉").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("DeepSeek 鲸蓝").performScrollTo().assertExists()
         compose.onNodeWithText("ChatGPT 极简").performScrollTo().assertExists()

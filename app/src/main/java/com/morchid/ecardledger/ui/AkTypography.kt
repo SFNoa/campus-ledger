@@ -10,8 +10,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 严格 4dp 网格的 5 档全局留白标尺（圆桌共识规范 §4.3）。
- * 禁止在屏幕与组件中混用 3/6/10/14/28dp 等孤岛间距。
+ * 严格 4dp 网格的 6 档全局留白标尺：
+ * 组内紧密（xs/sm/md = 4/8/12dp）与跨功能段距（xl/xxl = 24/32dp）形成明确节奏，
+ * 优先靠留白与对齐分层，而非堆砌卡片或通栏横线。
  */
 internal object AkSpace {
     val xs = 4.dp
@@ -19,6 +20,7 @@ internal object AkSpace {
     val md = 12.dp
     val lg = 16.dp
     val xl = 24.dp
+    val xxl = 32.dp
 }
 
 /**

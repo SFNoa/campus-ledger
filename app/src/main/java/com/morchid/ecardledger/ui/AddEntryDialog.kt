@@ -424,7 +424,7 @@ fun AddEntryDialog(
                         LaunchedEffect(shop) { focus.requestFocus() }
                         OutlinedTextField(value = if (shop) merchant else note,
                             onValueChange = { if (shop) merchant = it else note = it },
-                            label = { Text(if (shop) "商户 / 说明" else "备注（可选）") },
+                            label = { Text(if (shop) "商户 / 说明" else "备注") },
                             colors = fieldColors, singleLine = true,
                             modifier = Modifier.fillMaxWidth().focusRequester(focus))
                         if (shop) Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -446,7 +446,7 @@ fun AddEntryDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("标签（可多选）", color = Ak.TextDim, style = AkType.meta)
+                            Text("标签", color = Ak.TextDim, style = AkType.meta)
                             TextButton(
                                 onClick = { addingTag = !addingTag },
                                 contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),

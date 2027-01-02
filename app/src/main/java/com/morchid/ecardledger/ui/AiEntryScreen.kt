@@ -252,8 +252,8 @@ fun AiEntryScreen(
                 Modifier
                     .fillMaxWidth()
                     .background(Ak.Scrim)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.sm),
+                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AiAssistantTab.entries.forEach { tab ->
@@ -262,12 +262,12 @@ fun AiEntryScreen(
                     Box(
                         Modifier
                             .weight(1f)
-                            .clip(if (Ak.isBrandStyle) RoundedCornerShape(10.dp) else RoundedCornerShape(2.dp))
+                            .clip(AkLayout.segment)
                             .background(akChipBackground(selected))
                             .clickable(interactionSource = interaction, indication = null) {
                                 activeTab = tab
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = AkSpace.sm),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -285,9 +285,9 @@ fun AiEntryScreen(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
                     .padding(AkLayout.pagePadding),
-                verticalArrangement = Arrangement.spacedBy(AkSpace.md),
+                verticalArrangement = Arrangement.spacedBy(AkSpace.xl),
             ) {
-                // 未配置 API Key 引导（异常状态焦点块）
+                // 未配置 API Key 引导
                 if (!state.geminiConfigured) {
                     AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.Warning) {
                         Text(
@@ -297,12 +297,6 @@ fun AiEntryScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(AkSpace.sm))
-                        Text(
-                            "本应用默认纯离线运行。可在「我的 → AI 记账助手」配置 Gemini、DeepSeek、通义千问、Kimi、智谱或任意 OpenAI 兼容 API Key（按服务商独立 Keystore 加密存储）。",
-                            color = Ak.TextDim,
-                            style = AkType.body,
-                        )
-                        Spacer(Modifier.height(AkSpace.md))
                         Button(onClick = onOpenSettings) {
                             Text("前往配置大模型 API")
                         }
@@ -312,34 +306,18 @@ fun AiEntryScreen(
                 if (activeTab == AiAssistantTab.QUICK_ENTRY) {
                     // ------------------------------------------------ 模式 1：一句话 / 识小票智能记账（无框直铺输入区）
                     Column(Modifier.fillMaxWidth()) {
-                        Text(state.geminiModel, color = Ak.TextDim, style = AkType.meta)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "输入消费描述或上传小票截图",
-                                color = Ak.Text,
-                                style = AkType.bodyStrong,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                if (state.geminiProtocol == GeminiClient.ApiProtocol.GEMINI_INTERACTIONS) {
-                                    "store=false"
-                                } else {
-                                    "OpenAI 兼容"
-                                },
-                                color = Ak.TextFaint,
-                                style = AkType.meta,
-                            )
-                        }
+                        Text(
+                            "输入消费描述或上传小票截图",
+                            color = Ak.Text,
+                            style = AkType.bodyStrong,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         Spacer(Modifier.height(AkSpace.sm))
 
                         OutlinedTextField(
                             value = promptText,
                             onValueChange = { promptText = it },
-                            label = { Text("一句话记多笔（可留空仅识图）") },
+                            label = { Text("一句话记多笔") },
                             placeholder = { Text("例：中午食堂吃面16元，下午瑞幸9.9用支付宝") },
                             minLines = 3,
                             maxLines = 5,
@@ -348,7 +326,7 @@ fun AiEntryScreen(
                         )
 
                         Spacer(Modifier.height(AkSpace.sm))
-                        Text("示例模板（点击填入）", color = Ak.TextFaint, style = AkType.meta)
+                        Text("示例", color = Ak.TextFaint, style = AkType.meta)
                         Spacer(Modifier.height(AkSpace.xs))
                         Row(
                             Modifier
@@ -357,10 +335,12 @@ fun AiEntryScreen(
                             horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                         ) {
                             examples.forEach { sample ->
+                                val chipShape = RoundedCornerShape(AkRadius.chip)
                                 Box(
                                     Modifier
+                                        .clip(chipShape)
                                         .background(Ak.PanelHigh)
-                                        .border(1.dp, Ak.Line)
+                                        .border(0.5.dp, Ak.Line, chipShape)
                                         .clickable(enabled = !state.aiParsing) { promptText = sample }
                                         .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                                 ) {
@@ -373,9 +353,7 @@ fun AiEntryScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(AkSpace.md))
-                        AkLine()
-                        Spacer(Modifier.height(AkSpace.md))
+                        Spacer(Modifier.height(AkSpace.lg))
 
                         Row(
                             Modifier.fillMaxWidth(),
@@ -424,15 +402,15 @@ fun AiEntryScreen(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(64.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .border(1.dp, Ak.LineStrong, RoundedCornerShape(4.dp)),
+                                            .clip(RoundedCornerShape(AkRadius.chip))
+                                            .border(0.5.dp, Ak.LineStrong, RoundedCornerShape(AkRadius.chip)),
                                     )
                                 }
                                 Text(
                                     if (imageFromSystemShare && !state.geminiConfigured) {
-                                        "截图已就绪，请先配置大模型 API Key 后开始识图记账"
+                                        "请先配置大模型 API Key"
                                     } else {
-                                        "已附带 1 张图片（发送前仅在内存中压缩，不落盘留存）"
+                                        "已选择 1 张图片"
                                     },
                                     color = Ak.TextDim,
                                     style = AkType.meta,
@@ -706,13 +684,7 @@ fun AiEntryScreen(
                             style = AkType.bodyStrong,
                             fontWeight = FontWeight.Bold,
                         )
-                        Spacer(Modifier.height(AkSpace.xs))
-                        Text(
-                            "仅发送该时段内脱敏后的分类/商户汇总统计（自动排除内部转账与待确认，绝不上传原始通知与密码）。",
-                            color = Ak.TextDim,
-                            style = AkType.meta,
-                        )
-                        Spacer(Modifier.height(AkSpace.md))
+                        Spacer(Modifier.height(AkSpace.sm))
 
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
@@ -827,10 +799,12 @@ fun AiEntryScreen(
                             horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                         ) {
                             questionExamples.forEach { q ->
+                                val qShape = RoundedCornerShape(AkRadius.chip)
                                 Box(
                                     Modifier
+                                        .clip(qShape)
                                         .background(Ak.PanelHigh)
-                                        .border(1.dp, Ak.Line)
+                                        .border(0.5.dp, Ak.Line, qShape)
                                         .clickable(enabled = !state.aiRangeLoading) { customQuestion = q }
                                         .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                                 ) {

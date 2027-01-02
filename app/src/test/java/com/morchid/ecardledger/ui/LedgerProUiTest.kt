@@ -148,8 +148,8 @@ class LedgerProUiTest {
         compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("2025-05-12 · 共 0 笔"))
         compose.onNodeWithText("2025-05-12 · 共 0 笔").assertExists()
         compose.onNodeWithText("零支出").assertExists()
-        compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("当天无收支记录 · 保持零花销好习惯"))
-        compose.onNodeWithText("当天无收支记录 · 保持零花销好习惯").assertExists()
+        compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("当天无收支记录"))
+        compose.onNodeWithText("当天无收支记录").assertExists()
     }
 
     @Test
