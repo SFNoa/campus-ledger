@@ -1,31 +1,17 @@
 ﻿package com.morchid.ecardledger.ui
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -49,7 +35,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -154,17 +139,12 @@ fun NotificationSetupScreen(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // 页内提示条
+                // 页内提示条（仅存在提示时展示）
                 (state.error ?: state.message)?.let { text ->
-                    Card(
+                    AkFocusBlock(
                         Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (state.error != null) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                        ),
+                        tone = if (state.error != null) Ak.Expense else Ak.accent,
+                        contentPadding = 0.dp,
                     ) {
                         Row(
                             Modifier
@@ -172,14 +152,14 @@ fun NotificationSetupScreen(
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            TextButton(onClick = onDismissNotice) { Text("知道了", fontSize = 12.sp) }
+                            Text(text, style = AkType.meta, modifier = Modifier.weight(1f))
+                            TextButton(onClick = onDismissNotice) { Text("知道了", style = AkType.metaStrong) }
                         }
                     }
                 }
 
-                // ------------------------------------------------ 顶部：总进度 + 机型切换
-                AkPanel(accent = if (doneCount == 3) Ak.Income else Ak.accent) {
+                // ------------------------------------------------ 顶部：总进度 + 机型切换（无框直铺）
+                Column(Modifier.fillMaxWidth().padding(vertical = AkSpace.xs)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -193,65 +173,71 @@ fun NotificationSetupScreen(
                                     "按顺序完成以下 3 步（已完成 $doneCount/3）"
                                 },
                                 color = Ak.Text,
-                                fontSize = 15.sp,
+                                style = AkType.bodyStrong,
                                 fontWeight = FontWeight.Bold,
                             )
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(AkSpace.xs))
                             Text(
                                 "当前系统教程：${romGuide.systemBadge}",
                                 color = Ak.TextDim,
-                                fontSize = 12.sp,
+                                style = AkType.meta,
                             )
                         }
                         TextButton(
                             onClick = { showRomPicker = !showRomPicker },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                         ) {
                             Text(
                                 if (showRomPicker) "收起" else "切换品牌",
-                                color = Ak.accent,
-                                fontSize = 12.sp,
+                                color = Ak.accentText,
+                                style = AkType.metaStrong,
                             )
                         }
                     }
-                    if (showRomPicker) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            DeviceRom.entries.forEach { rom ->
-                                FilterChip(
-                                    selected = selectedRom == rom,
-                                    onClick = {
-                                        selectedRom = rom
-                                        showRomPicker = false
-                                    },
-                                    label = { Text(rom.shortLabel, fontSize = 11.sp) },
-                                )
+                    AkExpandableVisibility(showRomPicker) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(AkSpace.sm))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                            ) {
+                                DeviceRom.entries.forEach { rom ->
+                                    FilterChip(
+                                        selected = selectedRom == rom,
+                                        onClick = {
+                                            selectedRom = rom
+                                            showRomPicker = false
+                                        },
+                                        label = { Text(rom.shortLabel, style = AkType.metaStrong) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // ------------------------------------------------ 后台断连异常提醒（仅异常时出现）
+                // ------------------------------------------------ 后台断连异常提醒（仅异常时出现的唯一焦点块）
                 if (state.listenerNeedsAttention) {
-                    AkPanel(accent = Ak.Expense) {
+                    AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.Expense) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(AppIcons.Warning, null, Modifier.size(18.dp), tint = Ak.Expense)
+                        Spacer(Modifier.width(AkSpace.sm))
                         Text(
-                            "⚠️ 通知服务暂时未连上系统",
+                            "通知服务暂时未连上系统",
                             color = Ak.Expense,
-                            fontSize = 14.sp,
+                            style = AkType.bodyStrong,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Spacer(Modifier.height(4.dp))
+                    }
+                        Spacer(Modifier.height(AkSpace.xs))
                         Text(
                             "系统限制了后台连接（上次：${state.listenerLastConnectedText}），请重新放开省电或自启动。",
                             color = Ak.TextDim,
-                            fontSize = 12.sp,
+                            style = AkType.meta,
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(AkSpace.sm))
                         Button(
                             onClick = { activeStep = 3 },
                             modifier = Modifier.fillMaxWidth(),
@@ -259,12 +245,14 @@ fun NotificationSetupScreen(
                                 containerColor = Ak.Expense,
                                 contentColor = Color.White,
                             ),
-                        ) { Text("前往第 3 步修复后台保活", fontSize = 13.sp) }
+                        ) { Text("前往第 3 步修复后台保活", style = AkType.control) }
                     }
                 }
 
-                // ------------------------------------------------ 纵向三步向导（一次只展开 1 步）
-                AkPanel(accent = Ak.accent) {
+                AkLine()
+
+                // ------------------------------------------------ 纵向三步向导（一次只展开 1 步，无框直铺）
+                Column(Modifier.fillMaxWidth()) {
                     // ======== 步骤 1：通知使用权 ========
                     WizardStepHeader(
                         stepNum = "1",
@@ -274,121 +262,126 @@ fun NotificationSetupScreen(
                         expanded = activeStep == 1,
                         onClick = { activeStep = if (activeStep == 1) null else 1 },
                     )
-                    if (activeStep == 1) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(start = 30.dp, top = 4.dp, bottom = 12.dp),
-                        ) {
-                            Text(
-                                "监听微信、支付宝收付款通知，实时记账。",
-                                color = Ak.TextDim,
-                                fontSize = 12.sp,
-                            )
-                            Spacer(Modifier.height(10.dp))
-
-                            // 唯一清晰主按钮
-                            if (!notifOn) {
-                                Button(
-                                    onClick = onOpenSystemSettings,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Ak.accent,
-                                        contentColor = Ak.onAccent,
-                                    ),
-                                ) { Text("去开启通知使用权", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                            } else {
-                                Button(
-                                    onClick = { activeStep = 2 },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Ak.Income,
-                                        contentColor = Color.White,
-                                    ),
-                                ) { Text("已完成，下一步：无障碍 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                            }
-
-                            // Android 13+ 受限设置前置说明（仅未开通知时展示，按 1-2-3 清晰编号）
-                            if (romGuide.needsRestrictedSettings && !notifOn) {
-                                Spacer(Modifier.height(10.dp))
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Ak.PanelHigh)
-                                        .padding(10.dp),
-                                ) {
-                                    Text(
-                                        "前置步骤：放行「受限设置」（开关灰掉时看这里）",
-                                        color = Ak.Text,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    RestrictedSettingsStepsBody(
-                                        romGuide = romGuide,
-                                        onTryNotification = onOpenSystemSettings,
-                                        onTryAccessibility = onOpenAccessibilitySettings,
-                                        onOpenAppDetails = onOpenAppDetails,
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.height(10.dp))
-                            AkLine()
-                            Spacer(Modifier.height(6.dp))
-
-                            // 次级核对动作：清晰分条，绝不和主按钮抢焦点
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                    AkExpandableVisibility(activeStep == 1) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 30.dp, top = AkSpace.xs, bottom = AkSpace.md),
                             ) {
-                                Text("收不到通知提醒？检查微信/支付宝", color = Ak.TextDim, fontSize = 11.sp)
-                                Row {
-                                    TextButton(
-                                        onClick = onOpenWechatNotificationSettings,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    ) { Text("检查微信通知", color = Ak.accent, fontSize = 11.sp) }
-                                    TextButton(
-                                        onClick = onOpenAlipayNotificationSettings,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    ) { Text("支付宝", color = Ak.accent, fontSize = 11.sp) }
-                                }
-                            }
-
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val gInteraction = remember { MutableInteractionSource() }
                                 Text(
-                                    if (step1GuideOpen) "收起文字步骤 ▲" else "看文字步骤（${romGuide.rom.shortLabel}）▾",
-                                    color = Ak.TextFaint,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier
-                                        .clickable(interactionSource = gInteraction, indication = null) {
-                                            step1GuideOpen = !step1GuideOpen
-                                        }
-                                        .padding(vertical = 4.dp),
+                                    "监听微信、支付宝收付款通知，实时记账。",
+                                    color = Ak.TextDim,
+                                    style = AkType.meta,
                                 )
-                                if (notifOn) {
-                                    TextButton(
+                                Spacer(Modifier.height(AkSpace.md))
+
+                                // 唯一清晰主按钮
+                                if (!notifOn) {
+                                    Button(
                                         onClick = onOpenSystemSettings,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    ) { Text("查看系统权限", color = Ak.TextDim, fontSize = 11.sp) }
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Ak.accent,
+                                            contentColor = Ak.onAccent,
+                                        ),
+                                    ) { Text("去开启通知使用权", style = AkType.control, fontWeight = FontWeight.SemiBold) }
                                 } else {
-                                    TextButton(
+                                    Button(
                                         onClick = { activeStep = 2 },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    ) { Text("下一步 ›", color = Ak.TextDim, fontSize = 11.sp) }
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Ak.Income,
+                                            contentColor = Color.White,
+                                        ),
+                                    ) { Text("已完成，下一步：无障碍", style = AkType.control, fontWeight = FontWeight.SemiBold); Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp)) }
                                 }
-                            }
-                            if (step1GuideOpen) {
-                                Spacer(Modifier.height(4.dp))
-                                romGuide.notificationSteps.forEachIndexed { idx, line ->
-                                    Step("${idx + 1}", line)
+
+                                // Android 13+ 受限设置前置说明（仅未开通知时展示，按 1-2-3 清晰编号）
+                                if (romGuide.needsRestrictedSettings && !notifOn) {
+                                    Spacer(Modifier.height(AkSpace.md))
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(AkRadius.control))
+                                            .background(Ak.PanelHigh)
+                                            .padding(AkSpace.md),
+                                    ) {
+                                        Text(
+                                            "前置步骤：放行「受限设置」（开关灰掉时看这里）",
+                                            color = Ak.Text,
+                                            style = AkType.metaStrong,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Spacer(Modifier.height(AkSpace.sm))
+                                        RestrictedSettingsStepsBody(
+                                            romGuide = romGuide,
+                                            onTryNotification = onOpenSystemSettings,
+                                            onTryAccessibility = onOpenAccessibilitySettings,
+                                            onOpenAppDetails = onOpenAppDetails,
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(AkSpace.md))
+                                AkLine()
+                                Spacer(Modifier.height(AkSpace.sm))
+
+                                // 次级核对动作：清晰分条，绝不和主按钮抢焦点
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("收不到通知提醒？检查微信/支付宝", color = Ak.TextDim, style = AkType.meta, modifier = Modifier.weight(1f))
+                                    Row {
+                                        TextButton(
+                                            onClick = onOpenWechatNotificationSettings,
+                                            contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                        ) { Text("检查微信通知", color = Ak.accentText, style = AkType.metaStrong) }
+                                        TextButton(
+                                            onClick = onOpenAlipayNotificationSettings,
+                                            contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                        ) { Text("支付宝", color = Ak.accentText, style = AkType.metaStrong) }
+                                    }
+                                }
+
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val gInteraction = remember { MutableInteractionSource() }
+                                    Text(
+                                        if (step1GuideOpen) "收起文字步骤" else "看文字步骤（${romGuide.rom.shortLabel}）",
+                                        color = Ak.TextFaint,
+                                        style = AkType.meta,
+                                        modifier = Modifier
+                                            .clickable(interactionSource = gInteraction, indication = null) {
+                                                step1GuideOpen = !step1GuideOpen
+                                            }
+                                            .padding(vertical = AkSpace.xs),
+                                    )
+                                    AkDisclosure(step1GuideOpen)
+                                    if (notifOn) {
+                                        TextButton(
+                                            onClick = onOpenSystemSettings,
+                                            contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                        ) { Text("查看系统权限", color = Ak.TextDim, style = AkType.metaStrong) }
+                                    } else {
+                                        TextButton(
+                                            onClick = { activeStep = 2 },
+                                            contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                        ) { Text("下一步", color = Ak.TextDim, style = AkType.metaStrong); Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp)) }
+                                    }
+                                }
+                                AkExpandableVisibility(step1GuideOpen) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Spacer(Modifier.height(AkSpace.xs))
+                                        romGuide.notificationSteps.forEachIndexed { idx, line ->
+                                            Step("${idx + 1}", line)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -417,87 +410,89 @@ fun NotificationSetupScreen(
                         } else null,
                         onClick = { activeStep = if (activeStep == 2) null else 2 },
                     )
-                    if (activeStep == 2) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(start = 30.dp, top = 4.dp, bottom = 12.dp),
-                        ) {
-                            Text(
-                                "静默补全真实店名、红包金额与付款卡，不弹悬浮窗。",
-                                color = Ak.TextDim,
-                                fontSize = 12.sp,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "开启路径：${romGuide.accessibilityPath}",
-                                color = Ak.TextFaint,
-                                fontSize = 11.sp,
-                            )
-                            Spacer(Modifier.height(10.dp))
+                    AkExpandableVisibility(activeStep == 2) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 30.dp, top = AkSpace.xs, bottom = AkSpace.md),
+                            ) {
+                                Text(
+                                    "静默补全真实店名、红包金额与付款卡，不弹悬浮窗。",
+                                    color = Ak.TextDim,
+                                    style = AkType.meta,
+                                )
+                                Spacer(Modifier.height(AkSpace.xs))
+                                Text(
+                                    "开启路径：${romGuide.accessibilityPath}",
+                                    color = Ak.TextFaint,
+                                    style = AkType.meta,
+                                )
+                                Spacer(Modifier.height(AkSpace.md))
 
-                            // 唯一清晰主按钮
-                            if (!a11yOn) {
-                                Button(
-                                    onClick = onOpenAccessibilitySettings,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Ak.accent,
-                                        contentColor = Ak.onAccent,
-                                    ),
-                                ) { Text("去开启无障碍", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                            } else {
-                                Button(
-                                    onClick = { activeStep = 3 },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Ak.Income,
-                                        contentColor = Color.White,
-                                    ),
-                                ) { Text("已完成，下一步：后台保活 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                            }
+                                // 唯一清晰主按钮
+                                if (!a11yOn) {
+                                    Button(
+                                        onClick = onOpenAccessibilitySettings,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Ak.accent,
+                                            contentColor = Ak.onAccent,
+                                        ),
+                                    ) { Text("去开启无障碍", style = AkType.control, fontWeight = FontWeight.SemiBold) }
+                                } else {
+                                    Button(
+                                        onClick = { activeStep = 3 },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Ak.Income,
+                                            contentColor = Color.White,
+                                        ),
+                                    ) { Text("已完成，下一步：后台保活", style = AkType.control, fontWeight = FontWeight.SemiBold); Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp)) }
+                                }
 
-                            if (state.accessibilityEnabledInSystem || a11yOn) {
-                                Spacer(Modifier.height(8.dp))
+                                if (state.accessibilityEnabledInSystem || a11yOn) {
+                                    Spacer(Modifier.height(AkSpace.sm))
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("启用支付页静默读取", color = Ak.Text, style = AkType.metaStrong)
+                                        Switch(
+                                            checked = state.accessibilityCaptureEnabled,
+                                            onCheckedChange = onToggleAccessibilityCapture,
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(AkSpace.sm))
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("启用支付页静默读取", color = Ak.Text, fontSize = 12.sp)
-                                    Switch(
-                                        checked = state.accessibilityCaptureEnabled,
-                                        onCheckedChange = onToggleAccessibilityCapture,
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TextButton(
-                                    onClick = { activeStep = 1 },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                ) { Text("‹ 上一步", color = Ak.TextDim, fontSize = 11.sp) }
-                                Row {
-                                    if (romGuide.needsRestrictedSettings && !a11yOn) {
-                                        TextButton(
-                                            onClick = onOpenAppDetails,
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        ) { Text("受限设置", color = Ak.accent, fontSize = 11.sp) }
-                                    } else if (a11yOn) {
-                                        TextButton(
-                                            onClick = onOpenAccessibilitySettings,
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        ) { Text("查看系统设置", color = Ak.TextDim, fontSize = 11.sp) }
-                                    }
                                     TextButton(
-                                        onClick = { activeStep = 3 },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    ) { Text("跳过此步 ›", color = Ak.TextDim, fontSize = 11.sp) }
+                                        onClick = { activeStep = 1 },
+                                        contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                    ) { Text("‹ 上一步", color = Ak.TextDim, style = AkType.metaStrong) }
+                                    Row {
+                                        if (romGuide.needsRestrictedSettings && !a11yOn) {
+                                            TextButton(
+                                                onClick = onOpenAppDetails,
+                                                contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                            ) { Text("受限设置", color = Ak.accentText, style = AkType.metaStrong) }
+                                        } else if (a11yOn) {
+                                            TextButton(
+                                                onClick = onOpenAccessibilitySettings,
+                                                contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                            ) { Text("查看系统设置", color = Ak.TextDim, style = AkType.metaStrong) }
+                                        }
+                                        TextButton(
+                                            onClick = { activeStep = 3 },
+                                            contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                        ) { Text("跳过此步", color = Ak.TextDim, style = AkType.metaStrong); Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp)) }
+                                    }
                                 }
                             }
                         }
@@ -514,100 +509,104 @@ fun NotificationSetupScreen(
                         expanded = activeStep == 3,
                         onClick = { activeStep = if (activeStep == 3) null else 3 },
                     )
-                    if (activeStep == 3) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(start = 30.dp, top = 4.dp, bottom = 10.dp),
-                        ) {
-                            Text(
-                                "防止切回桌面后被系统省电清理导致漏记，按顺序点下面两项即可：",
-                                color = Ak.TextDim,
-                                fontSize = 12.sp,
-                            )
-                            Spacer(Modifier.height(10.dp))
-
-                            // 子步骤 3.1：单行明确动作
-                            Row(
+                    AkExpandableVisibility(activeStep == 3) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Ak.PanelHigh)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .padding(start = 30.dp, top = AkSpace.xs, bottom = AkSpace.md),
                             ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("① 电池优化设为无限制", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                    Text(
-                                        if (batteryOn) "已豁免，无需重复设置" else "推荐先点这一项",
-                                        color = if (batteryOn) Ak.Income else Ak.TextFaint,
-                                        fontSize = 11.sp,
-                                    )
-                                }
-                                if (!batteryOn) {
-                                    Button(
-                                        onClick = onOpenBatterySettings,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Ak.accent,
-                                            contentColor = Ak.onAccent,
-                                        ),
-                                    ) { Text("去设置", fontSize = 12.sp) }
-                                } else {
-                                    TextButton(
-                                        onClick = onOpenBatterySettings,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    ) { Text("已豁免 ✓", color = Ak.Income, fontSize = 12.sp) }
-                                }
-                            }
+                                Text(
+                                    "防止切回桌面后被系统省电清理导致漏记，按顺序点下面两项即可：",
+                                    color = Ak.TextDim,
+                                    style = AkType.meta,
+                                )
+                                Spacer(Modifier.height(AkSpace.md))
 
-                            if (romGuide.supportsAutostartShortcut) {
-                                Spacer(Modifier.height(8.dp))
-                                // 子步骤 3.2：单行明确动作
+                                // 子步骤 3.1：单行明确动作
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(AkRadius.control))
                                         .background(Ak.PanelHigh)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("② 允许后台自启动", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                        Text("① 电池优化设为无限制", color = Ak.Text, style = AkType.control)
                                         Text(
-                                            "${romGuide.rom.shortLabel} 手机重启后自动恢复记账",
-                                            color = Ak.TextFaint,
-                                            fontSize = 11.sp,
+                                            if (batteryOn) "已豁免，无需重复设置" else "推荐先点这一项",
+                                            color = if (batteryOn) Ak.Income else Ak.TextFaint,
+                                            style = AkType.meta,
                                         )
                                     }
-                                    OutlinedButton(
-                                        onClick = { onOpenAutostartSettings(selectedRom) },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    ) { Text("去开自启动", fontSize = 12.sp) }
+                                    if (!batteryOn) {
+                                        Button(
+                                            onClick = onOpenBatterySettings,
+                                            contentPadding = PaddingValues(horizontal = AkSpace.md, vertical = AkSpace.xs),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Ak.accent,
+                                                contentColor = Ak.onAccent,
+                                            ),
+                                        ) { Text("去设置", style = AkType.metaStrong) }
+                                    } else {
+                                        TextButton(
+                                            onClick = onOpenBatterySettings,
+                                            contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = AkSpace.xs),
+                                        ) { Text("已豁免 ✓", color = Ak.Income, style = AkType.metaStrong) }
+                                    }
                                 }
-                            }
 
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TextButton(
-                                    onClick = { activeStep = 2 },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                ) { Text("‹ 上一步", color = Ak.TextDim, fontSize = 11.sp) }
-                                TextButton(
-                                    onClick = { activeStep = null },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                ) { Text("完成引导 ✓", color = Ak.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                if (romGuide.supportsAutostartShortcut) {
+                                    Spacer(Modifier.height(AkSpace.sm))
+                                    // 子步骤 3.2：单行明确动作
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(AkRadius.control))
+                                            .background(Ak.PanelHigh)
+                                            .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("② 允许后台自启动", color = Ak.Text, style = AkType.control)
+                                            Text(
+                                                "${romGuide.rom.shortLabel} 手机重启后自动恢复记账",
+                                                color = Ak.TextFaint,
+                                                style = AkType.meta,
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onOpenAutostartSettings(selectedRom) },
+                                            contentPadding = PaddingValues(horizontal = AkSpace.md, vertical = AkSpace.xs),
+                                        ) { Text("去开自启动", style = AkType.metaStrong) }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(AkSpace.sm))
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = { activeStep = 2 },
+                                        contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                    ) { Text("‹ 上一步", color = Ak.TextDim, style = AkType.metaStrong) }
+                                    TextButton(
+                                        onClick = { activeStep = null },
+                                        contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                                    ) { Text("完成引导 ✓", color = Ak.accentText, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold) }
+                                }
                             }
                         }
                     }
                 }
 
-                // ------------------------------------------------ 进阶与排查（默认全折叠）
-                AkPanel(accent = Ak.accent) {
+                AkLine()
+
+                // ------------------------------------------------ 进阶与排查（默认全折叠，无框直铺）
+                Column(Modifier.fillMaxWidth()) {
                     val pInteraction = remember { MutableInteractionSource() }
                     Row(
                         Modifier
@@ -615,53 +614,50 @@ fun NotificationSetupScreen(
                             .clickable(interactionSource = pInteraction, indication = null) {
                                 passwordlessOpen = !passwordlessOpen
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = AkSpace.sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             "免密支付商户补全（三层离线增强）",
                             color = Ak.Text,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
+                            style = AkType.control,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
                             if (state.usageStatsGranted) "已就绪" else "可选",
                             color = if (state.usageStatsGranted) Ak.Income else Ak.TextFaint,
-                            fontSize = 11.sp,
+                            style = AkType.meta,
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (passwordlessOpen) "▲" else "▾",
-                            color = Ak.TextFaint,
-                            fontSize = 12.sp,
-                        )
+                        Spacer(Modifier.width(AkSpace.sm))
+                        AkDisclosure(passwordlessOpen)
                     }
-                    if (passwordlessOpen) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "免密扣款没有收银台时，通过银行/订单通知、小程序标题及可选的前台应用识别自动补全商户名。",
-                            color = Ak.TextDim,
-                            fontSize = 12.sp,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedButton(onClick = onOpenUsageAccessSettings) {
-                                Text(
-                                    if (state.usageStatsGranted) "查看使用情况设置" else "去开启使用情况访问",
-                                    fontSize = 12.sp,
+                    AkExpandableVisibility(passwordlessOpen) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(AkSpace.xs))
+                            Text(
+                                "免密扣款没有收银台时，通过银行/订单通知、小程序标题及可选的前台应用识别自动补全商户名。",
+                                color = Ak.TextDim,
+                                style = AkType.meta,
+                            )
+                            Spacer(Modifier.height(AkSpace.sm))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(onClick = onOpenUsageAccessSettings) {
+                                    Text(
+                                        if (state.usageStatsGranted) "查看使用情况设置" else "去开启使用情况访问",
+                                        style = AkType.metaStrong,
+                                    )
+                                }
+                                Switch(
+                                    checked = state.passwordlessEnrichEnabled,
+                                    onCheckedChange = onTogglePasswordlessEnrich,
                                 )
                             }
-                            Switch(
-                                checked = state.passwordlessEnrichEnabled,
-                                onCheckedChange = onTogglePasswordlessEnrich,
-                            )
+                            Spacer(Modifier.height(AkSpace.sm))
                         }
-                        Spacer(Modifier.height(8.dp))
                     }
 
                     AkLine()
@@ -673,115 +669,102 @@ fun NotificationSetupScreen(
                             .clickable(interactionSource = tInteraction, indication = null) {
                                 toolsOpen = !toolsOpen
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = AkSpace.sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             "功能自检、白名单与排查工具",
                             color = Ak.Text,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
+                            style = AkType.control,
                             modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            if (toolsOpen) "收起 ▲" else "展开 ▾",
-                            color = Ak.TextFaint,
-                            fontSize = 11.sp,
-                        )
+                        AkDisclosure(toolsOpen)
                     }
-                    if (toolsOpen) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("功能自检", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            OutlinedButton(onClick = {
-                                showSelfCheck = true
-                                onSelfCheck(
-                                    AccountType.WECHAT,
-                                    "微信支付",
-                                    "微信支付凭证：已支付¥3.50 向「自检商户」付款",
-                                )
-                            }) { Text("模拟微信支出", fontSize = 12.sp) }
-                            OutlinedButton(onClick = {
-                                showSelfCheck = true
-                                onSelfCheck(AccountType.ALIPAY, "支付宝", "支付宝：收款到账 ¥20.00")
-                            }) { Text("模拟支付宝收入", fontSize = 12.sp) }
-                            OutlinedButton(onClick = {
-                                showSelfCheck = true
-                                onSelfCheck(AccountType.WECHAT, "张三", "我转你 50 元，明天还你")
-                            }) { Text("模拟聊天忽略", fontSize = 12.sp) }
-                            OutlinedButton(onClick = onSelfCheckAccessibility) {
-                                Text("模拟支付页入账", fontSize = 12.sp)
+                    AkExpandableVisibility(toolsOpen) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(AkSpace.sm))
+                            Text("功能自检", color = Ak.Text, style = AkType.control, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(AkSpace.sm))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                                verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                            ) {
+                                OutlinedButton(onClick = {
+                                    showSelfCheck = true
+                                    onSelfCheck(
+                                        AccountType.WECHAT,
+                                        "微信支付",
+                                        "微信支付凭证：已支付¥3.50 向「自检商户」付款",
+                                    )
+                                }) { Text("模拟微信支出", style = AkType.metaStrong) }
+                                OutlinedButton(onClick = {
+                                    showSelfCheck = true
+                                    onSelfCheck(AccountType.ALIPAY, "支付宝", "支付宝：收款到账 ¥20.00")
+                                }) { Text("模拟支付宝收入", style = AkType.metaStrong) }
+                                OutlinedButton(onClick = {
+                                    showSelfCheck = true
+                                    onSelfCheck(AccountType.WECHAT, "张三", "我转你 50 元，明天还你")
+                                }) { Text("模拟聊天忽略", style = AkType.metaStrong) }
+                                OutlinedButton(onClick = onSelfCheckAccessibility) {
+                                    Text("模拟支付页入账", style = AkType.metaStrong)
+                                }
+                                OutlinedButton(onClick = onRebuildPairs) {
+                                    Text("重新扫描内部转账", style = AkType.metaStrong)
+                                }
                             }
-                            OutlinedButton(onClick = onRebuildPairs) {
-                                Text("重新扫描内部转账", fontSize = 12.sp)
+                            AkExpandableVisibility(showSelfCheck) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Spacer(Modifier.height(AkSpace.xs))
+                                    Text("测试结果见本页顶部提示。", color = Ak.TextDim, style = AkType.meta)
+                                }
                             }
-                        }
-                        if (showSelfCheck) {
-                            Spacer(Modifier.height(4.dp))
-                            Text("测试结果见本页顶部提示。", color = Ak.TextDim, fontSize = 11.sp)
-                        }
 
-                        Spacer(Modifier.height(12.dp))
-                        AkLine()
-                        Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(AkSpace.md))
+                            AkLine()
+                            Spacer(Modifier.height(AkSpace.md))
 
-                        Text("支付通知的来源白名单", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "仅识别白名单或明确收付款通知，自动过滤普通聊天。",
-                            color = Ak.TextDim,
-                            fontSize = 11.sp,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            state.notifSenders.forEach { sender ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { onRemoveSender(sender) },
-                                    label = { Text("$sender ×", fontSize = 11.sp) },
-                                )
+                            Text("支付通知的来源白名单", color = Ak.Text, style = AkType.control, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(AkSpace.xs))
+                            Text(
+                                "仅识别白名单或明确收付款通知，自动过滤普通聊天。",
+                                color = Ak.TextDim,
+                                style = AkType.meta,
+                            )
+                            Spacer(Modifier.height(AkSpace.sm))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                                verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                            ) {
+                                state.notifSenders.forEach { sender ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { onRemoveSender(sender) },
+                                        leadingIcon = { Icon(AppIcons.Close, "移除$sender", Modifier.size(16.dp)) },
+                                        label = { Text(sender, style = AkType.metaStrong) },
+                                    )
+                                }
                             }
-                        }
 
-                        Spacer(Modifier.height(10.dp))
-                        AkLine()
-                        Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(AkSpace.md))
+                            AkLine()
+                            Spacer(Modifier.height(AkSpace.md))
 
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("通知诊断", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text("记录收到的通知与判定结果", color = Ak.TextDim, fontSize = 11.sp)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("通知诊断", color = Ak.Text, style = AkType.control)
+                                    Text("记录收到的通知与判定结果", color = Ak.TextDim, style = AkType.meta)
+                                }
+                                Switch(checked = state.notifDiagnostics, onCheckedChange = onToggleDiagnostics)
                             }
-                            Switch(checked = state.notifDiagnostics, onCheckedChange = onToggleDiagnostics)
-                        }
 
-                        if (state.notifLog.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            state.notifLog.take(10).forEach { entry ->
-                                Card(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (entry.verdict == "已忽略") {
-                                            MaterialTheme.colorScheme.surfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        },
-                                    ),
-                                ) {
-                                    Column(Modifier.padding(10.dp)) {
+                            if (state.notifLog.isNotEmpty()) {
+                                Spacer(Modifier.height(AkSpace.sm))
+                                state.notifLog.take(10).forEach { entry ->
+                                    Column(Modifier.fillMaxWidth().padding(vertical = AkSpace.sm)) {
                                         Text(
                                             entry.appName + " · " + entry.verdict,
                                             style = MaterialTheme.typography.labelLarge,
@@ -797,53 +780,41 @@ fun NotificationSetupScreen(
                                             }
                                         }
                                     }
+                                    AkLine()
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(AkSpace.sm)) {
+                                    val clipboard = LocalClipboardManager.current
+                                    TextButton(onClick = {
+                                        val dump = state.notifLog.joinToString("\n") { e ->
+                                            "[${e.appName}] 标题=${e.title} | 正文=${e.text} | ${e.verdict} | ${e.reason}"
+                                        }
+                                        clipboard.setText(AnnotatedString(dump))
+                                        onDiagnosticsCopied()
+                                    }) { Text("复制诊断记录") }
+                                    TextButton(onClick = onClearLog) { Text("清空诊断记录") }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val clipboard = LocalClipboardManager.current
-                                TextButton(onClick = {
-                                    val dump = state.notifLog.joinToString("\n") { e ->
-                                        "[${e.appName}] 标题=${e.title} | 正文=${e.text} | ${e.verdict} | ${e.reason}"
-                                    }
-                                    clipboard.setText(AnnotatedString(dump))
-                                    onDiagnosticsCopied()
-                                }) { Text("复制诊断记录") }
-                                TextButton(onClick = onClearLog) { Text("清空诊断记录") }
-                            }
-                        }
 
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("无障碍页面诊断", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text("仅记录微信/支付宝支付页识别结果", color = Ak.TextDim, fontSize = 11.sp)
+                            Spacer(Modifier.height(AkSpace.sm))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("无障碍页面诊断", color = Ak.Text, style = AkType.control)
+                                    Text("仅记录微信/支付宝支付页识别结果", color = Ak.TextDim, style = AkType.meta)
+                                }
+                                Switch(
+                                    checked = state.accessibilityDiagnostics,
+                                    onCheckedChange = onToggleAccessibilityDiagnostics,
+                                )
                             }
-                            Switch(
-                                checked = state.accessibilityDiagnostics,
-                                onCheckedChange = onToggleAccessibilityDiagnostics,
-                            )
-                        }
 
-                        if (state.accessibilityLog.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            state.accessibilityLog.take(10).forEach { entry ->
-                                Card(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (entry.verdict == "未命中") {
-                                            MaterialTheme.colorScheme.surfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        },
-                                    ),
-                                ) {
-                                    Column(Modifier.padding(10.dp)) {
+                            if (state.accessibilityLog.isNotEmpty()) {
+                                Spacer(Modifier.height(AkSpace.sm))
+                                state.accessibilityLog.take(10).forEach { entry ->
+                                    Column(Modifier.fillMaxWidth().padding(vertical = AkSpace.sm)) {
                                         Text(
                                             "${entry.appName} · ${entry.title} · ${entry.verdict}",
                                             style = MaterialTheme.typography.labelLarge,
@@ -851,32 +822,32 @@ fun NotificationSetupScreen(
                                         Text(entry.text.take(100), style = MaterialTheme.typography.bodySmall)
                                         Text(entry.reason, style = MaterialTheme.typography.bodySmall, color = Ak.TextDim)
                                     }
+                                    AkLine()
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(AkSpace.sm)) {
+                                    val a11yClipboard = LocalClipboardManager.current
+                                    TextButton(onClick = {
+                                        val dump = state.accessibilityLog.joinToString("\n") { e ->
+                                            "[无障碍:${e.appName}] ${e.title} | ${e.text} | ${e.verdict} | ${e.reason}"
+                                        }
+                                        a11yClipboard.setText(AnnotatedString(dump))
+                                        onDiagnosticsCopied()
+                                    }) { Text("复制无障碍诊断") }
+                                    TextButton(onClick = onClearAccessibilityLog) { Text("清空") }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val a11yClipboard = LocalClipboardManager.current
-                                TextButton(onClick = {
-                                    val dump = state.accessibilityLog.joinToString("\n") { e ->
-                                        "[无障碍:${e.appName}] ${e.title} | ${e.text} | ${e.verdict} | ${e.reason}"
-                                    }
-                                    a11yClipboard.setText(AnnotatedString(dump))
-                                    onDiagnosticsCopied()
-                                }) { Text("复制无障碍诊断") }
-                                TextButton(onClick = onClearAccessibilityLog) { Text("清空") }
-                            }
+                            Spacer(Modifier.height(AkSpace.xs))
                         }
-                        Spacer(Modifier.height(4.dp))
                     }
                 }
 
                 Text(
                     "纯本地离线解析，不读聊天与密码框、不弹悬浮窗、不联网上传；渠道开关与余额请到「绑定中心」。",
                     color = Ak.TextFaint,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    style = AkType.meta,
+                    modifier = Modifier.padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(AkSpace.lg))
             }
         }
     }
@@ -897,7 +868,7 @@ private fun WizardStepHeader(
         Modifier
             .fillMaxWidth()
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = AkSpace.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -913,24 +884,25 @@ private fun WizardStepHeader(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                if (done) "✓" else stepNum,
-                color = if (done || expanded) Color.White else Ak.TextDim,
-                fontSize = 12.sp,
+            if (done) Icon(AppIcons.Check, "已完成", Modifier.size(16.dp), tint = Color.White.readableOn(Ak.Income))
+            else Text(
+                stepNum,
+                color = if (expanded) Ak.onAccent else Ak.TextDim,
+                style = AkType.metaStrong,
                 fontWeight = FontWeight.Bold,
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(AkSpace.sm))
         Text(
             title,
             color = if (done && !expanded) Ak.TextDim else Ak.Text,
-            fontSize = 14.sp,
+            style = AkType.bodyStrong,
             fontWeight = if (expanded) FontWeight.Bold else FontWeight.Medium,
             modifier = Modifier.weight(1f),
         )
         if (trailingContent != null) {
             trailingContent()
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(AkSpace.sm))
         } else {
             Text(
                 status,
@@ -939,16 +911,12 @@ private fun WizardStepHeader(
                     expanded -> Ak.accent
                     else -> Ak.TextFaint
                 },
-                fontSize = 11.sp,
+                style = AkType.meta,
                 fontWeight = if (expanded || done) FontWeight.SemiBold else FontWeight.Normal,
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(AkSpace.sm))
         }
-        Text(
-            if (expanded) "▲" else "▾",
-            color = Ak.TextFaint,
-            fontSize = 11.sp,
-        )
+        AkDisclosure(expanded)
     }
 }
 
@@ -957,11 +925,11 @@ private fun Step(index: String, text: String) {
     Row(Modifier.padding(vertical = 2.dp)) {
         Text(
             "$index.",
-            color = Ak.accent,
-            fontSize = 12.sp,
+            color = Ak.accentText,
+            style = AkType.metaStrong,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(end = 6.dp),
+            modifier = Modifier.padding(end = AkSpace.sm),
         )
-        Text(text, color = Ak.TextDim, fontSize = 12.sp, lineHeight = 17.sp)
+        Text(text, color = Ak.TextDim, style = AkType.meta)
     }
 }

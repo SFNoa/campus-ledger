@@ -1,27 +1,24 @@
 package com.morchid.ecardledger.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -29,32 +26,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.morchid.ecardledger.data.AutoCategory
 import com.morchid.ecardledger.data.LedgerEntry
 import com.morchid.ecardledger.data.LedgerRepository
@@ -147,11 +125,12 @@ sealed interface LedgerRow {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LedgerScreen(
     state: UiState,
     actions: HomeActions = HomeActions(),
+    showLocalAdd: Boolean = true,
 ) {
     var viewMode by remember { mutableStateOf(LedgerViewMode.LIST) }
     var period by remember { mutableStateOf(LedgerPeriod.ALL) }
@@ -297,7 +276,14 @@ fun LedgerScreen(
             .toList()
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val reduced = rememberReducedMotion()
+    val compactTools = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360 ||
+        androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+        val density = LocalDensity.current
+        val sevenColMinPx = with(density) { (AkLayout.touch * 7).roundToPx() }
+        val wideCalendarOuterMarginPx = with(density) { (AkSpace.md * 2).roundToPx() }
+        val calendarWideGrid = (constraints.maxWidth - wideCalendarOuterMarginPx) >= sevenColMinPx
         PullToRefreshBox(
             isRefreshing = state.loading || pullRequested,
             onRefresh = {
@@ -306,41 +292,150 @@ fun LedgerScreen(
                     actions.onSync()
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().padding(bottom = if (showLocalAdd) AkLayout.dock else 0.dp),
         ) {
+        AnimatedContent(viewMode, transitionSpec = {
+            if (reduced) EnterTransition.None togetherWith ExitTransition.None
+            else fadeIn(MotionTokens.EffectsFast) togetherWith fadeOut(MotionTokens.EffectsFast)
+        }, label = "ledgerMode") { displayed ->
         LazyColumn(
-            state = listState,
+            state = if (displayed == LedgerViewMode.LIST) listState else rememberLazyListState(),
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("ledger_list"),
-            contentPadding = PaddingValues(bottom = 84.dp),
+            contentPadding = PaddingValues(bottom = if (!showLocalAdd && showScrollTop && displayed == LedgerViewMode.LIST) 64.dp else AkLayout.gap),
         ) {
-            item(key = "hero") {
-                HeroBanner(refs = state.heroImages, height = 118.dp)
-            }
             item(key = "controls") {
                 Column {
-                    // ---------------------------------------------- 周期选择 + 列表/日历热力切换
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Ak.Scrim)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = AkLayout.pagePadding, end = AkLayout.pagePadding, top = AkSpace.sm),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AkSpace.sm)) {
                         Row(
                             Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .background(Ak.PanelHigh, AkLayout.segment)
+                                .border(1.dp, Ak.Line, AkLayout.segment)
+                                .padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LedgerViewMode.entries.forEach { vm ->
+                                val active = displayed == vm
+                                val vmInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    Modifier
+                                        .background(
+                                            if (active) Ak.accent else Color.Transparent,
+                                            RoundedCornerShape(AkRadius.chip),
+                                        )
+                                        .selectable(
+                                            selected = active,
+                                            interactionSource = vmInteraction,
+                                            indication = null,
+                                        ) {
+                                            viewMode = vm
+                                            if (vm == LedgerViewMode.CALENDAR) {
+                                                bulkMode = false
+                                                selected.clear()
+                                            }
+                                        }
+                                        .sizeIn(minHeight = AkLayout.touch, minWidth = AkLayout.touch)
+                                        .padding(horizontal = AkSpace.sm),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (!compactTools) {
+                                            Icon(if (vm == LedgerViewMode.LIST) AppIcons.List else AppIcons.Calendar,
+                                                null, Modifier.size(16.dp), tint = if (active) Ak.onAccent else Ak.TextDim)
+                                            Spacer(Modifier.width(AkSpace.xs))
+                                        }
+                                        Text(
+                                            vm.label,
+                                            color = if (active) Ak.onAccent else Ak.TextDim,
+                                            style = AkType.metaStrong,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (!bulkMode) {
+                            val searchLabel = if (filterBarOpen) "收起筛选" else "搜索筛选"
+                            Row(Modifier.pressBounce { filterBarOpen = !filterBarOpen }.sizeIn(minHeight = AkLayout.touch, minWidth = AkLayout.touch)
+                                .padding(horizontal = AkSpace.xs), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center) {
+                                Icon(AppIcons.Search, if (compactTools) searchLabel else null,
+                                    Modifier.size(if (compactTools) 20.dp else 16.dp), tint = Ak.accentText)
+                                if (!compactTools) {
+                                    Spacer(Modifier.width(AkSpace.xs))
+                                    Text(searchLabel, color = Ak.Text, style = AkType.metaStrong, maxLines = 1, softWrap = false)
+                                }
+                                if (activeFilterCount > 0) {
+                                    Spacer(Modifier.width(AkSpace.xs))
+                                    Text("$activeFilterCount", Modifier.background(Ak.accent, CircleShape)
+                                        .padding(horizontal = AkSpace.sm), color = Ak.onAccent, style = AkType.metaStrong)
+                                }
+                            }
+                            if (displayed == LedgerViewMode.LIST && entryRows.isNotEmpty()) {
+                                Box(
+                                    Modifier.pressBounce { bulkMode = true }.sizeIn(minHeight = AkLayout.touch, minWidth = AkLayout.touch)
+                                        .padding(horizontal = AkSpace.sm),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("批量", color = Ak.TextDim, style = AkType.control, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            val rotating = state.loading && !reduced
+                            val angle = if (rotating) rememberInfiniteTransition(label = "sync").animateFloat(
+                                0f, 360f, infiniteRepeatable(tween(950, easing = LinearEasing)), label = "angle"
+                            ) else null
+                            IconButton(enabled = !state.loading && state.syncBlockedReason == null, onClick = actions.onSync) {
+                                Icon(AppIcons.Sync, if (state.loading) "同步中" else "同步",
+                                    Modifier.size(20.dp).graphicsLayer { rotationZ = angle?.value ?: 0f }, tint = Ak.TextDim)
+                            }
+                        }
+                    }
+                    if (bulkMode) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton(onClick = {
+                            if (selected.size == entryRows.size) {
+                                selected.clear()
+                            } else {
+                                selected.clear()
+                                selected.addAll(entryRows.map { it.entry.orderId })
+                            }
+                        }) {
+                            Text(
+                                if (selected.size == entryRows.size && entryRows.isNotEmpty()) {
+                                    "取消全选"
+                                } else {
+                                    "全选"
+                                },
+                                color = Ak.accentText,
+                                style = AkType.control,
+                            )
+                        }
+                        TextButton(
+                            onClick = { confirmDelete = true },
+                            enabled = selected.isNotEmpty(),
+                        ) {
+                            Text("删除 " + selected.size + " 条", color = Ak.Expense, style = AkType.control)
+                        }
+                        TextButton(onClick = { bulkMode = false; selected.clear() }) {
+                            Text("完成", color = Ak.TextDim, style = AkType.control)
+                        }
+                    }
+                    Spacer(Modifier.height(AkSpace.md))
+                    if (displayed == LedgerViewMode.LIST) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                .padding(horizontal = AkLayout.pagePadding),
+                            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             LedgerPeriod.entries.forEach { p ->
                                 AkPeriodChip(
                                     label = p.label,
-                                    latin = p.latin,
-                                    selected = viewMode == LedgerViewMode.LIST && period == p,
+                                    selected = period == p,
                                     onClick = {
                                         viewMode = LedgerViewMode.LIST
                                         period = p
@@ -372,49 +467,7 @@ fun LedgerScreen(
                                 )
                             }
                         }
-                        // 列表 / 日历 紧凑切换胶囊
-                        Row(
-                            Modifier
-                                .background(Ak.PanelHigh, RoundedCornerShape(4.dp))
-                                .border(1.dp, Ak.Line, RoundedCornerShape(4.dp))
-                                .padding(2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            LedgerViewMode.entries.forEach { vm ->
-                                val active = viewMode == vm
-                                val vmInteraction = remember { MutableInteractionSource() }
-                                Box(
-                                    Modifier
-                                        .background(
-                                            if (active) Ak.accent else Color.Transparent,
-                                            RoundedCornerShape(3.dp),
-                                        )
-                                        .clickable(
-                                            interactionSource = vmInteraction,
-                                            indication = null,
-                                        ) {
-                                            viewMode = vm
-                                            if (vm == LedgerViewMode.CALENDAR) {
-                                                bulkMode = false
-                                                selected.clear()
-                                            }
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
-                                    Text(
-                                        vm.label,
-                                        color = if (active) Ak.onAccent else Ak.TextDim,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // ---------------------------------------------- 日期条（列表模式显示）
-                    if (viewMode == LedgerViewMode.LIST) {
+                        if (stripItems.isNotEmpty()) Spacer(Modifier.height(AkSpace.xs))
                         PeriodStrip(
                             items = stripItems,
                             selectedKey = selectedKey,
@@ -435,16 +488,11 @@ fun LedgerScreen(
                             onToggle = { stripExpanded = !stripExpanded },
                         )
                     }
-
-                    // ---------------------------------------------- 账户筛选
                     if (state.accounts.isNotEmpty()) {
-                        AccountChips(
-                            state = state,
-                            onSelect = actions.onSelectAccount,
-                            onToggleReview = actions.onToggleReviewOnly,
-                        )
-                        Spacer(Modifier.height(4.dp))
+                        if (displayed == LedgerViewMode.LIST) Spacer(Modifier.height(AkSpace.sm))
+                        AccountChips(state, actions.onSelectAccount, actions.onToggleReviewOnly, allLabel = "全部账户")
                     }
+                    Spacer(Modifier.height(AkSpace.lg))
 
                     // ---------------------------------------------- 待确认连续卡片批处理入口
                     if (state.needsReviewCount > 0 && !bulkMode) {
@@ -452,10 +500,10 @@ fun LedgerScreen(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                                .padding(horizontal = AkSpace.md, vertical = AkSpace.xs)
                                 .background(Ak.PanelHigh)
                                 .border(1.dp, Ak.Line)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
@@ -463,132 +511,59 @@ fun LedgerScreen(
                                     .size(width = 3.dp, height = 14.dp)
                                     .background(Ak.Warning),
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(AkSpace.sm))
                             Text(
                                 "有 ${state.needsReviewCount} 条待确认记录（未读到金额）",
                                 color = Ak.Text,
-                                fontSize = 12.sp,
+                                style = AkType.meta,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 "逐条快速处理 ›",
-                                color = Ak.accent,
-                                fontSize = 12.sp,
+                                color = Ak.accentText,
+                                style = AkType.metaStrong,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clickable(
                                         interactionSource = batchInteraction,
                                         indication = null,
                                     ) { showReviewBatch = true }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    .padding(horizontal = AkSpace.xs, vertical = AkSpace.xs),
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
-                    }
-
-                    // ---------------------------------------------- 工具条
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "共 " + entryRows.size + " 条 · " + period.latin,
-                            color = Ak.TextDim,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.6.sp,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            if (bulkMode) {
-                                TextButton(onClick = {
-                                    if (selected.size == entryRows.size) {
-                                        selected.clear()
-                                    } else {
-                                        selected.clear()
-                                        selected.addAll(entryRows.map { it.entry.orderId })
-                                    }
-                                }) {
-                                    Text(
-                                        if (selected.size == entryRows.size && entryRows.isNotEmpty()) {
-                                            "取消全选"
-                                        } else {
-                                            "全选"
-                                        },
-                                        color = Ak.accent,
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { confirmDelete = true },
-                                    enabled = selected.isNotEmpty(),
-                                ) {
-                                    Text("删除 " + selected.size + " 条", color = Ak.Expense, fontSize = 12.sp)
-                                }
-                                TextButton(onClick = { bulkMode = false; selected.clear() }) {
-                                    Text("完成", color = Ak.TextDim, fontSize = 12.sp)
-                                }
-                            } else {
-                                TextButton(onClick = { filterBarOpen = !filterBarOpen }) {
-                                    Text(
-                                        if (activeFilterCount > 0) "筛选($activeFilterCount)" else "搜索",
-                                        color = if (filterBarOpen || activeFilterCount > 0) Ak.accent else Ak.TextDim,
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                                if (entryRows.isNotEmpty()) {
-                                    TextButton(onClick = { bulkMode = true }) {
-                                        Text("批量", color = Ak.TextDim, fontSize = 12.sp)
-                                    }
-                                }
-                                TextButton(
-                                    onClick = actions.onSync,
-                                    enabled = !state.loading && state.syncBlockedReason == null,
-                                ) {
-                                    Text(
-                                        if (state.loading) "同步中…" else "同步",
-                                        color = if (state.syncBlockedReason == null) Ak.TextDim else Ak.TextFaint,
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                                TextButton(onClick = { showAdd = true }) {
-                                    Text("+ 记一笔", color = Ak.accent, fontSize = 12.sp)
-                                }
-                            }
-                        }
+                        Spacer(Modifier.height(AkSpace.xs))
                     }
 
                     // ---------------------------------------------- 搜索与分类/方向筛选面板
-                    if (filterBarOpen || activeFilterCount > 0) {
+                    AkExpandableVisibility(filterBarOpen) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
                                 .background(Ak.Scrim)
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
                         ) {
                             if (filterBarOpen) {
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
-                                    placeholder = { Text("搜商户 / 备注 / #标签 / 原始通知文本", fontSize = 12.sp) },
+                                    placeholder = { Text("商户、备注、分类或标签", style = AkType.meta) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(AkSpace.sm))
                             }
                             Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 LedgerDirectionFilter.entries.forEach { dir ->
                                     FilterChip(
                                         selected = directionFilter == dir,
                                         onClick = { directionFilter = dir },
-                                        label = { Text(dir.label, fontSize = 11.sp) },
+                                        label = { Text(dir.label, style = AkType.metaStrong) },
                                     )
                                 }
                                 if (activeFilterCount > 0) {
@@ -598,7 +573,7 @@ fun LedgerScreen(
                                         tagFilter = null
                                         directionFilter = LedgerDirectionFilter.ALL
                                     }) {
-                                        Text("重置筛选", color = Ak.accent, fontSize = 11.sp)
+                                        Text("重置筛选", color = Ak.Text, style = AkType.control)
                                     }
                                 }
                             }
@@ -607,18 +582,18 @@ fun LedgerScreen(
                                     Modifier
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                                 ) {
                                     FilterChip(
                                         selected = categoryFilter == null,
                                         onClick = { categoryFilter = null },
-                                        label = { Text("全部分类", fontSize = 11.sp) },
+                                        label = { Text("全部分类", style = AkType.metaStrong) },
                                     )
                                     allTopCategories.forEach { cat ->
                                         FilterChip(
                                             selected = categoryFilter == cat,
                                             onClick = { categoryFilter = if (categoryFilter == cat) null else cat },
-                                            label = { Text(cat, fontSize = 11.sp) },
+                                            label = { Text(cat, style = AkType.metaStrong) },
                                         )
                                     }
                                 }
@@ -627,18 +602,18 @@ fun LedgerScreen(
                                         Modifier
                                             .fillMaxWidth()
                                             .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                                     ) {
                                         FilterChip(
                                             selected = tagFilter == null,
                                             onClick = { tagFilter = null },
-                                            label = { Text("全部标签", fontSize = 11.sp) },
+                                            label = { Text("全部标签", style = AkType.metaStrong) },
                                         )
                                         allAvailableTags.forEach { tag ->
                                             FilterChip(
                                                 selected = tagFilter == tag,
                                                 onClick = { tagFilter = if (tagFilter == tag) null else tag },
-                                                label = { Text("#$tag", fontSize = 11.sp) },
+                                                label = { Text("#$tag", style = AkType.metaStrong) },
                                             )
                                         }
                                     }
@@ -648,7 +623,7 @@ fun LedgerScreen(
                     }
 
                     // ---------------------------------------------- 当前周期的合计（列表模式显示）
-                    if (viewMode == LedgerViewMode.LIST) {
+                    if (displayed == LedgerViewMode.LIST) {
                         val periodIncome = filtered
                             .filter { it.isIncome && !it.isTransfer }
                             .sumOf { it.amountCents }
@@ -656,58 +631,53 @@ fun LedgerScreen(
                             .filter { !it.isIncome && !it.isTransfer }
                             .sumOf { it.amountCents }
                         val periodNet = periodIncome - periodExpense
-                        val periodTransfer = filtered.filter { it.isTransfer }.sumOf { it.amountCents }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Ak.Scrim)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        val balance = "结余 " + formatSignedNetYuan(periodNet)
+                        AkTonalBand(
+                            topDivider = true,
+                            bottomDivider = false,
+                            horizontalPadding = AkLayout.pagePadding,
+                            verticalPadding = AkSpace.md,
                         ) {
-                            Text(
-                                when (period) {
-                                    LedgerPeriod.DAY -> "当日合计"
-                                    LedgerPeriod.MONTH -> "当月合计"
-                                    LedgerPeriod.YEAR -> "当年合计"
-                                    LedgerPeriod.ALL -> "全部合计"
-                                },
-                                color = Ak.TextDim,
-                                fontSize = 11.sp,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                "+" + yuan(periodIncome),
-                                color = Ak.Income,
-                                fontSize = 12.sp,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "-" + yuan(periodExpense),
-                                color = Ak.Expense,
-                                fontSize = 12.sp,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "结余 " + (if (periodNet < 0) "-" else "+") + yuan(kotlin.math.abs(periodNet)),
-                                color = Ak.Text,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                            )
-                        }
-                        if (periodTransfer > 0L) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .background(Ak.Scrim)
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(AkSpace.xs),
                             ) {
                                 Text(
-                                    "已排除内部转账 ¥" + yuan(periodTransfer) + "（不计入收支）",
-                                    color = Ak.TextFaint,
-                                    fontSize = 10.sp,
+                                    when (period) {
+                                        LedgerPeriod.DAY -> "当日合计"
+                                        LedgerPeriod.MONTH -> "当月合计"
+                                        LedgerPeriod.YEAR -> "当年合计"
+                                        LedgerPeriod.ALL -> "全部合计"
+                                    },
+                                    modifier = Modifier.padding(end = AkLayout.gap),
+                                    color = Ak.TextDim,
+                                    style = AkType.meta,
+                                )
+                                Text(
+                                    balance,
+                                    Modifier.amountChange(balance),
+                                    color = Ak.Text,
+                                    style = AkType.summaryAmount,
+                                )
+                            }
+                            Spacer(Modifier.height(AkSpace.xs))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(AkSpace.lg),
+                                verticalArrangement = Arrangement.spacedBy(AkSpace.xs),
+                            ) {
+                                Text("共 ${entryRows.size} 条 · 人民币", color = Ak.TextDim, style = AkType.meta)
+                                AkFormattedAmount(
+                                    cents = periodIncome,
+                                    role = AkAmountRole.META_CURRENCY,
+                                    signMode = AkAmountSignMode.INCOME,
+                                    color = Ak.Income,
+                                )
+                                AkFormattedAmount(
+                                    cents = periodExpense,
+                                    role = AkAmountRole.META_CURRENCY,
+                                    signMode = AkAmountSignMode.EXPENSE,
+                                    color = Ak.Expense,
                                 )
                             }
                         }
@@ -717,12 +687,13 @@ fun LedgerScreen(
             }
 
             // ---------------------------------------------- 日历热力视图 / 流水列表
-            if (viewMode == LedgerViewMode.CALENDAR) {
+            if (displayed == LedgerViewMode.CALENDAR) {
                 item(key = "calendar-heatmap") {
                     CalendarHeatmapPanel(
                         data = calendarData,
                         selectedDayKey = effectiveCalendarDay,
                         isCurrentMonth = calendarYear == todayYear && calendarMonth == todayMonth,
+                        interactiveGrid = calendarWideGrid,
                         onPrevMonth = {
                             if (calendarMonth == 1) {
                                 calendarYear -= 1
@@ -757,54 +728,133 @@ fun LedgerScreen(
                     val selIncome = calendarDayEntries
                         .filter { it.isIncome && !it.isTransfer }
                         .sumOf { it.amountCents }
-                    Column(Modifier.fillMaxWidth()) {
+                    val selNet = selIncome - selExpense
+                    AkTonalBand(
+                        topDivider = true,
+                        bottomDivider = true,
+                        horizontalPadding = AkLayout.pagePadding,
+                        verticalPadding = AkSpace.sm,
+                    ) {
                         Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Ak.PanelHigh)
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                Modifier
-                                    .width(2.dp)
-                                    .height(12.dp)
-                                    .background(Ak.accent),
-                            )
-                            Spacer(Modifier.width(8.dp))
                             Text(
                                 "$selKey · 共 ${calendarDayEntries.size} 笔",
-                                color = Ak.Text,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
+                                color = Ak.TextDim,
+                                style = AkType.metaStrong,
                             )
                             Spacer(Modifier.weight(1f))
-                            if (selIncome > 0L) {
-                                Text(
-                                    "+" + yuan(selIncome),
-                                    color = Ak.Income,
-                                    fontSize = 11.sp,
-                                    style = TextStyle(fontFeatureSettings = AkTnumFeature),
+                            if (calendarDayEntries.isEmpty()) {
+                                Text("零支出", color = Ak.Income, style = AkType.metaStrong)
+                            } else {
+                                AkFormattedAmount(
+                                    cents = selNet,
+                                    role = AkAmountRole.META_CURRENCY,
+                                    signMode = AkAmountSignMode.SIGNED_NET,
+                                    color = when {
+                                        selNet < 0L -> Ak.Expense
+                                        selNet > 0L -> Ak.Income
+                                        else -> Ak.TextDim
+                                    },
                                 )
-                                Spacer(Modifier.width(8.dp))
                             }
-                            Text(
-                                "-" + yuan(selExpense),
-                                color = if (selExpense > 0L) Ak.Expense else Ak.Income,
-                                fontSize = 11.sp,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                            )
                         }
-                        AkLine()
                     }
                 }
-                if (calendarDayEntries.isEmpty()) {
+                if (!calendarWideGrid) {
+                    // 窄屏（< 7 × 48dp，如 320dp）：复用 48dp 可点日期列表覆盖当月全部有效日期（含零支出日），点选即地展开当天流水
+                    items(calendarData.days, key = { "cal-narrow-${it.dayKey}" }) { cell ->
+                        val isSelected = cell.dayKey == effectiveCalendarDay
+                        val dayEntries = remember(baseFiltered, cell.dayKey, zone) {
+                            baseFiltered.filter { dayKeyOf(it.epochMillis, zone) == cell.dayKey }
+                        }
+                        val rowInteraction = remember { MutableInteractionSource() }
+                        Column(Modifier.fillMaxWidth().testTag("calendar_narrow_day_${cell.dayKey}")) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(if (isSelected) Ak.PanelHigh else Color.Transparent)
+                                    .selectable(
+                                        selected = isSelected,
+                                        interactionSource = rowInteraction,
+                                        indication = null,
+                                    ) { selectedCalendarDay = cell.dayKey }
+                                    .sizeIn(minHeight = AkLayout.touch)
+                                    .padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${calendarData.month}月${cell.day}日",
+                                    color = if (cell.isFuture) Ak.TextFaint else Ak.Text,
+                                    style = AkType.bodyStrong,
+                                )
+                                Spacer(Modifier.width(AkSpace.sm))
+                                when {
+                                    cell.netExpenseCents > 0L -> {
+                                        Box(
+                                            Modifier
+                                                .size(width = 12.dp, height = 4.dp)
+                                                .clip(RoundedCornerShape(AkRadius.pill))
+                                                .background(Ak.Expense),
+                                        )
+                                    }
+                                    cell.isZeroSpendDay -> {
+                                        Box(Modifier.size(8.dp).border(1.5.dp, Ak.Income, CircleShape))
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                when {
+                                    cell.netExpenseCents > 0L -> {
+                                        AkFormattedAmount(
+                                            cents = cell.netExpenseCents,
+                                            role = AkAmountRole.META_CURRENCY,
+                                            signMode = AkAmountSignMode.EXPENSE,
+                                            color = Ak.Expense,
+                                        )
+                                    }
+                                    cell.isZeroSpendDay -> {
+                                        Text("零支出", color = Ak.Income, style = AkType.metaStrong)
+                                    }
+                                    else -> {
+                                        Text("无数据", color = Ak.TextFaint, style = AkType.meta)
+                                    }
+                                }
+                                Spacer(Modifier.width(AkSpace.sm))
+                                AkDisclosure(isSelected)
+                            }
+                            if (isSelected) {
+                                if (dayEntries.isEmpty()) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.md),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("当天无收支记录 · 保持零花销好习惯", color = Ak.TextDim, style = AkType.body)
+                                    }
+                                } else {
+                                    dayEntries.forEachIndexed { idx, entry ->
+                                        EntryRow(
+                                            entry = entry,
+                                            compactTime = true,
+                                            selectable = false,
+                                            checked = false,
+                                            showDivider = idx < dayEntries.lastIndex,
+                                            onClick = { editing = entry },
+                                        )
+                                    }
+                                }
+                            }
+                            AkInsetDivider()
+                        }
+                    }
+                } else if (calendarDayEntries.isEmpty()) {
                     item(key = "calendar-day-empty") {
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 28.dp),
+                                .padding(vertical = AkSpace.xl),
                             contentAlignment = Alignment.Center,
                         ) {
                             AkEmpty("当天无收支记录 · 保持零花销好习惯")
@@ -813,8 +863,7 @@ fun LedgerScreen(
                 } else {
                     items(calendarDayEntries, key = { "cal-${it.orderId}" }) { entry ->
                         EntryRow(
-                            entry = entry,
-                            accountLabel = state.accounts.firstOrNull { it.id == entry.accountId }?.name,
+                            entry = entry, compactTime = true,
                             selectable = false,
                             checked = false,
                             onClick = { editing = entry },
@@ -833,47 +882,53 @@ fun LedgerScreen(
                             if (activeFilterCount > 0) {
                                 "没有匹配当前搜索/筛选条件的流水，点「重置筛选」可查看全部。"
                             } else if (state.loggedIn) {
-                                "还没有记录。\n绑定校园卡可以自动同步；也可以在「我的 → 绑定中心」\n开启微信/支付宝的通知记账，或者点右下角「+」。"
+                                "还没有记录。\n绑定校园卡可以自动同步；也可以在「我的 → 绑定中心」\n开启微信/支付宝的通知记账，或者点底部「+」。"
                             } else {
-                                "还没有记录。\n绑定校园卡可以自动同步；也可以先点右下角「+」记一笔，\n或者在「我的 → 绑定中心」里开启微信/支付宝的通知记账。"
+                                "还没有记录。\n绑定校园卡可以自动同步；也可以先点底部「+」记一笔，\n或者在「我的 → 绑定中心」里开启微信/支付宝的通知记账。"
                             },
                         )
                     }
                 }
             } else {
                 items(rows, key = { it.key }) { row ->
-                    when (row) {
-                        is LedgerRow.Header -> GroupHeader(row)
-                        is LedgerRow.Item -> EntryRow(
-                            entry = row.entry,
-                            accountLabel = state.accounts
-                                .firstOrNull { it.id == row.entry.accountId }?.name,
-                            selectable = bulkMode,
-                            checked = row.entry.orderId in selected,
-                            onClick = {
-                                if (bulkMode) {
-                                    if (row.entry.orderId in selected) {
-                                        selected.remove(row.entry.orderId)
+                    // Fade additions only. Never move tap targets or leave removed rows visible.
+                    Box(Modifier.animateItem(fadeInSpec = tween(AkMotion.selection), placementSpec = null, fadeOutSpec = null)) {
+                        when (row) {
+                            is LedgerRow.Header -> GroupHeader(row)
+                            is LedgerRow.Item -> EntryRow(
+                                compactTime = period == LedgerPeriod.DAY,
+                                entry = row.entry,
+                                selectable = bulkMode,
+                                checked = row.entry.orderId in selected,
+                                onClick = {
+                                    if (bulkMode) {
+                                        if (row.entry.orderId in selected) {
+                                            selected.remove(row.entry.orderId)
+                                        } else {
+                                            selected.add(row.entry.orderId)
+                                        }
                                     } else {
-                                        selected.add(row.entry.orderId)
+                                        editing = row.entry
                                     }
-                                } else {
-                                    editing = row.entry
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
         }
+        }
 
         // 左滑删除后的底部撤回提示条（3.5 秒自动消失，避让右下角 FAB）
-        deletedEntry?.let { deleted ->
+        androidx.compose.animation.AnimatedVisibility(
+            visible = deletedEntry != null, modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically { it } + fadeIn(), exit = fadeOut(),
+        ) {
+            deletedEntry?.let { deleted ->
             Row(
                 Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 14.dp, end = 78.dp, bottom = 18.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = if (showLocalAdd) AkLayout.dock else 8.dp)
                     .fillMaxWidth()
                     .background(Ak.PanelSolid, RoundedCornerShape(10.dp))
                     .border(1.dp, Ak.LineStrong, RoundedCornerShape(10.dp))
@@ -889,62 +944,46 @@ fun LedgerScreen(
                 Text(
                     "已删除「${deleted.merchant}」",
                     color = Ak.Text,
-                    fontSize = 13.sp,
+                    style = AkType.body,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(AkSpace.sm))
                 TextButton(
                     onClick = { actions.onUndoDelete?.invoke() },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                 ) {
                     Text(
                         "撤销",
-                        color = Ak.accent,
-                        fontSize = 13.sp,
+                        color = Ak.accentText,
+                        style = AkType.control,
                         fontWeight = FontWeight.Bold,
                     )
                 }
+            }
             }
         }
 
         // 右下角单手操作区：下滑过深浮现「回顶」按钮 + 悬浮「+ 记一笔」（非批量模式）
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Row(
+            modifier = Modifier.align(Alignment.BottomEnd)
+                .height(AkLayout.dock).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AkLayout.gap),
         ) {
             AnimatedVisibility(
-                visible = showScrollTop,
+                visible = showScrollTop && viewMode == LedgerViewMode.LIST && deletedEntry == null,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
             ) {
-                val topInteraction = remember { MutableInteractionSource() }
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .background(Ak.PanelSolid)
-                        .border(1.dp, Ak.LineStrong)
-                        .clickable(
-                            interactionSource = topInteraction,
-                            indication = null,
-                        ) {
-                            scope.launch { listState.animateScrollToItem(0) }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "↑",
-                        color = Ak.Text,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Ak.PanelSolid)
+                    .pressBounce { scope.launch { listState.animateScrollToItem(0) } },
+                    contentAlignment = Alignment.Center) {
+                    Icon(AppIcons.ArrowUp, "回到顶部", tint = Ak.Text)
                 }
             }
-            if (!bulkMode) {
+            if (showLocalAdd && !bulkMode) {
                 AkQuickAddFab(onClick = { showAdd = true })
             }
         }
@@ -1257,66 +1296,66 @@ internal fun formatCompactYuan(cents: Long): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalendarHeatmapPanel(
     data: CalendarMonthData,
     selectedDayKey: String?,
     isCurrentMonth: Boolean,
+    interactiveGrid: Boolean,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onJumpToday: () -> Unit,
     onSelectDay: (String) -> Unit,
 ) {
-    AkPanel(
+    // 方案 A（§5.3）：禁止任何横向滚动以免抢占 HorizontalPager 手势。
+    // 宽屏（≥ 7 × 48dp，如 360dp）使用 12dp 左右外边距、0 格间距、48dp 无重叠触区网格；
+    // 窄屏（< 7 × 48dp，如 320dp）将七列网格转为只读热力概览（仅暴露月摘要语义），点击选日交给下方 48dp 日期列表。
+    val outerHorizontalPadding = if (interactiveGrid) AkSpace.md else AkLayout.pagePadding
+    val overviewSummary = "${data.year}年${data.month}月热力概览，月支出 ${formatSpokenRmb(data.totalExpenseCents, AkAmountSignMode.UNSIGNED)}，零支出 ${data.zeroSpendDays} 天"
+
+    AkFocusBlock(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        accent = Ak.accent,
-        tag = "CALENDAR",
+            .padding(horizontal = outerHorizontalPadding, vertical = AkSpace.sm),
+        contentPadding = 0.dp,
     ) {
         Column(Modifier.fillMaxWidth()) {
             // 月份切换栏
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AkSpace.md, vertical = AkSpace.xs),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
                     onClick = onPrevMonth,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                 ) {
-                    Text("‹ 上月", color = Ak.TextDim, fontSize = 12.sp)
+                    Icon(AppIcons.ChevronLeft, null, Modifier.size(18.dp), tint = Ak.TextDim)
+                    Text("上月", color = Ak.TextDim, style = AkType.metaStrong)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "${data.year}年${data.month}月",
                         color = Ak.Text,
-                        fontSize = 15.sp,
+                        style = AkType.bodyStrong,
                         fontWeight = FontWeight.Bold,
-                        style = TextStyle(fontFeatureSettings = AkTnumFeature),
                     )
                     if (!isCurrentMonth) {
-                        Spacer(Modifier.width(6.dp))
-                        val todayInteraction = remember { MutableInteractionSource() }
-                        Text(
-                            "回本月",
-                            color = Ak.accent,
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .clickable(
-                                    interactionSource = todayInteraction,
-                                    indication = null,
-                                    onClick = onJumpToday,
-                                )
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        )
+                        Spacer(Modifier.width(AkSpace.xs))
+                        TextButton(onClick = onJumpToday, contentPadding = PaddingValues(horizontal = AkSpace.xs)) {
+                            Text("回本月", color = Ak.accentText, style = AkType.metaStrong)
+                        }
                     }
                 }
                 TextButton(
                     onClick = onNextMonth,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                 ) {
-                    Text("下月 ›", color = Ak.TextDim, fontSize = 12.sp)
+                    Text("下月", color = Ak.TextDim, style = AkType.metaStrong)
+                    Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Ak.TextDim)
                 }
             }
 
@@ -1324,131 +1363,155 @@ private fun CalendarHeatmapPanel(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(start = AkSpace.md, end = AkSpace.md, bottom = AkSpace.sm),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "月支出 ¥${yuan(data.totalExpenseCents)}",
+                    "月支出 ${formatCurrencyUnsigned(data.totalExpenseCents)}",
                     color = Ak.Expense,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = TextStyle(fontFeatureSettings = AkTnumFeature),
+                    style = AkType.metaStrong,
                 )
                 Text(
                     "0花省钱 ${data.zeroSpendDays} 天",
                     color = Ak.Income,
-                    fontSize = 11.sp,
+                    style = AkType.metaStrong,
                     fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(fontFeatureSettings = AkTnumFeature),
                 )
             }
 
-            // 周一至周日表头
-            Row(
+            // 七列热力网格：0 横滑、0 格间距（靠格内 2dp 内边距形成视觉缝隙）
+            val gridModifier = if (interactiveGrid) {
+                Modifier.fillMaxWidth().testTag("calendar_interactive_grid")
+            } else {
                 Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                listOf("一", "二", "三", "四", "五", "六", "日").forEach { wd ->
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Text(wd, color = Ak.TextFaint, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
+                    .padding(horizontal = AkSpace.sm)
+                    .testTag("calendar_readonly_overview")
+                    .clearAndSetSemantics { contentDescription = overviewSummary }
             }
-
-            // 日历网格
-            val slots: List<CalendarDayCell?> = buildList {
-                repeat(data.leadingBlanks) { add(null) }
-                addAll(data.days)
-                while (size % 7 != 0) add(null)
-            }
-            val cellShape = RoundedCornerShape(if (Ak.isBrandStyle) 6.dp else 2.dp)
-            slots.chunked(7).forEach { week ->
+            Column(gridModifier) {
+                // 周一至周日表头
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        .padding(bottom = AkSpace.xs),
                 ) {
-                    week.forEach { cell ->
-                        if (cell == null) {
-                            Spacer(Modifier.weight(1f).height(46.dp))
-                        } else {
-                            val isSelected = cell.dayKey == selectedDayKey
-                            val heatRatio = if (cell.netExpenseCents > 0L && data.maxExpenseCents > 0L) {
-                                (cell.netExpenseCents.toFloat() / data.maxExpenseCents.toFloat()).coerceIn(0f, 1f)
-                            } else {
-                                0f
-                            }
-                            val bgColor = when {
-                                cell.netExpenseCents > 0L -> Ak.Expense.copy(alpha = 0.08f + 0.28f * heatRatio)
-                                cell.isZeroSpendDay -> Ak.Income.copy(alpha = 0.11f)
-                                else -> Color.Transparent
-                            }
-                            val borderColor = when {
-                                isSelected -> Ak.accent
-                                cell.isToday -> Ak.accentSoft
-                                else -> Ak.Line
-                            }
-                            val borderWidth = if (isSelected) 1.5.dp else 0.5.dp
-                            val dayInteraction = remember { MutableInteractionSource() }
-                            Column(
-                                Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                                    .background(bgColor, cellShape)
-                                    .border(borderWidth, borderColor, cellShape)
-                                    .clickable(
-                                        interactionSource = dayInteraction,
-                                        indication = null,
-                                    ) { onSelectDay(cell.dayKey) }
-                                    .padding(vertical = 4.dp, horizontal = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    cell.day.toString(),
-                                    color = when {
-                                        isSelected -> Ak.accent
-                                        cell.isFuture -> Ak.TextFaint
-                                        else -> Ak.Text
-                                    },
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected || cell.isToday) FontWeight.Bold else FontWeight.Normal,
-                                    style = TextStyle(fontFeatureSettings = AkTnumFeature),
+                    listOf("一", "二", "三", "四", "五", "六", "日").forEach { wd ->
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            Text(wd, color = Ak.TextFaint, style = AkType.metaStrong)
+                        }
+                    }
+                }
+
+                // 日历网格
+                val slots: List<CalendarDayCell?> = buildList {
+                    repeat(data.leadingBlanks) { add(null) }
+                    addAll(data.days)
+                    while (size % 7 != 0) add(null)
+                }
+                val cellShape = RoundedCornerShape(AkRadius.chip)
+                slots.chunked(7).forEach { week ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                    ) {
+                        week.forEach { cell ->
+                            if (cell == null) {
+                                Spacer(
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .defaultMinSize(minHeight = if (interactiveGrid) AkLayout.touch else 36.dp),
                                 )
-                                when {
-                                    cell.netExpenseCents > 0L -> {
-                                        Text(
-                                            "¥${formatCompactYuan(cell.netExpenseCents)}",
-                                            color = Ak.Expense,
-                                            fontSize = 9.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Clip,
-                                            style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                                        )
+                            } else {
+                                val isSelected = cell.dayKey == selectedDayKey
+                                val heatRatio = if (cell.netExpenseCents > 0L && data.maxExpenseCents > 0L) {
+                                    (cell.netExpenseCents.toFloat() / data.maxExpenseCents.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                val bgColor = when {
+                                    cell.netExpenseCents > 0L -> Ak.Expense.copy(alpha = 0.08f + 0.28f * heatRatio)
+                                    cell.isZeroSpendDay -> Ak.Income.copy(alpha = 0.11f)
+                                    else -> Color.Transparent
+                                }
+                                val borderColor = when {
+                                    isSelected -> Ak.accent
+                                    cell.isToday -> Ak.accentSoft
+                                    else -> Color.Transparent
+                                }
+                                val borderWidth = if (isSelected) 1.5.dp else 0.5.dp
+                                val daySpoken = buildString {
+                                    append("${data.month}月${cell.day}日，")
+                                    when {
+                                        cell.netExpenseCents > 0L -> append("支出 ${formatAbsYuan(cell.netExpenseCents)} 元人民币")
+                                        cell.isZeroSpendDay -> append("零支出")
+                                        else -> append("无数据")
                                     }
-                                    cell.isZeroSpendDay -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            Box(
-                                                Modifier
-                                                    .size(4.dp)
-                                                    .background(Ak.Income, CircleShape),
-                                            )
-                                            Text(
-                                                "0花",
-                                                color = Ak.Income,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            )
+                                }
+                                val cellOuterMod = if (interactiveGrid) {
+                                    val dayInteraction = remember { MutableInteractionSource() }
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+                                        .selectable(
+                                            selected = isSelected,
+                                            interactionSource = dayInteraction,
+                                            indication = null,
+                                        ) { onSelectDay(cell.dayKey) }
+                                        .semantics { contentDescription = daySpoken }
+                                        .padding(2.dp)
+                                } else {
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .defaultMinSize(minHeight = 36.dp)
+                                        .padding(2.dp)
+                                }
+                                Box(cellOuterMod) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(bgColor, cellShape)
+                                            .border(borderWidth, borderColor, cellShape)
+                                            .padding(vertical = AkSpace.xs, horizontal = 2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            cell.day.toString(),
+                                            color = when {
+                                                isSelected -> Ak.Text
+                                                cell.isFuture -> Ak.TextFaint
+                                                else -> Ak.Text
+                                            },
+                                            style = AkType.meta,
+                                            fontWeight = if (isSelected || cell.isToday) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                        when {
+                                            cell.netExpenseCents > 0L -> {
+                                                // 实心横条表达支出强度，与零支出空心圆环形成非纯色区分
+                                                Box(
+                                                    Modifier
+                                                        .size(width = (10f + 10f * heatRatio).dp, height = 3.dp)
+                                                        .clip(RoundedCornerShape(AkRadius.pill))
+                                                        .background(Ak.Expense),
+                                                )
+                                            }
+                                            cell.isZeroSpendDay -> {
+                                                // 空心圆环表达零支出，与未来无数据空白区分
+                                                Box(
+                                                    Modifier
+                                                        .size(6.dp)
+                                                        .border(1.5.dp, Ak.Income, CircleShape),
+                                                )
+                                            }
+                                            else -> Spacer(Modifier.height(6.dp))
                                         }
                                     }
-                                    else -> Spacer(Modifier.height(10.dp))
                                 }
                             }
                         }
@@ -1456,25 +1519,30 @@ private fun CalendarHeatmapPanel(
                 }
             }
 
-            // 热力图例
-            Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier.fillMaxWidth(),
+            // 热力图例（明确区分零支出、无数据与支出热力强弱）
+            Spacer(Modifier.height(AkSpace.sm))
+            FlowRow(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = AkSpace.md, end = AkSpace.md, bottom = AkSpace.md),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(AkSpace.xs),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(AkSpace.xs),
                 ) {
-                    Box(Modifier.size(6.dp).background(Ak.Income, CircleShape))
-                    Text("0花省钱日", color = Ak.TextDim, fontSize = 10.sp)
+                    Box(Modifier.size(7.dp).border(1.5.dp, Ak.Income, CircleShape))
+                    Text("0花省钱日", color = Ak.TextDim, style = AkType.meta)
+                    Spacer(Modifier.width(AkSpace.xs))
+                    Box(Modifier.size(7.dp).border(0.5.dp, Ak.LineStrong, RoundedCornerShape(2.dp)))
+                    Text("无数据", color = Ak.TextFaint, style = AkType.meta)
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(AkSpace.xs),
                 ) {
-                    Text("低", color = Ak.TextFaint, fontSize = 10.sp)
+                    Text("低", color = Ak.TextFaint, style = AkType.meta)
                     listOf(0.10f, 0.18f, 0.27f, 0.36f).forEach { alpha ->
                         Box(
                             Modifier
@@ -1482,7 +1550,7 @@ private fun CalendarHeatmapPanel(
                                 .background(Ak.Expense.copy(alpha = alpha), RoundedCornerShape(2.dp)),
                         )
                     }
-                    Text("高支出", color = Ak.TextFaint, fontSize = 10.sp)
+                    Text("高支出", color = Ak.TextFaint, style = AkType.meta)
                 }
             }
         }
@@ -1500,16 +1568,18 @@ internal fun AkQuickAddFab(
     val shape = if (brand) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp)
     Box(
         modifier
-            .size(50.dp)
+            .height(50.dp)
+            .sizeIn(minWidth = 128.dp)
             .clip(shape)
-            .background(Ak.accentBrush)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .background(Ak.accent)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            "+",
+            "+ 记一笔",
+            modifier = Modifier.padding(horizontal = AkSpace.lg),
             color = Ak.onAccent,
-            fontSize = 26.sp,
+            style = AkType.bodyStrong,
             fontWeight = FontWeight.Bold,
         )
         if (brand) {
@@ -1519,7 +1589,7 @@ internal fun AkQuickAddFab(
                 brush = androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.9f)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 6.dp),
+                    .padding(top = AkSpace.xs, end = AkSpace.xs),
             )
         }
     }
@@ -1529,74 +1599,56 @@ internal fun AkQuickAddFab(
 @Composable
 private fun AkPeriodChip(
     label: String,
-    latin: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(if (Ak.isBrandStyle) 6.dp else 2.dp)
+    val shape = AkLayout.segment
     Box(
         Modifier
             .clip(shape)
             .background(akChipBackground(selected))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
+            .selectable(selected = selected, interactionSource = interaction, indication = null, onClick = onClick)
+            .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+            .padding(horizontal = AkSpace.sm),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
             color = akChipText(selected),
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            style = AkType.control,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
         )
     }
 }
 
-private val AkSelectedInkDim: androidx.compose.ui.graphics.Color
-    get() = Ak.onAccent.copy(alpha = 0.6f)
-
-/** 分组表头：日期 + 该组收支合计 */
+/** 分组表头：日期 + 单一主金额（带 ¥ 的当日净额，避免 320dp 塞双金额） */
 @Composable
 private fun GroupHeader(row: LedgerRow.Header) {
+    val net = row.incomeCents - row.expenseCents
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(Ak.PanelHigh)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(start = AkLayout.pagePadding, end = AkLayout.pagePadding, top = AkSpace.lg, bottom = AkSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .width(2.dp)
-                    .height(12.dp)
-                    .background(Ak.accent),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(row.title, color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.width(6.dp))
-            Text(row.latin, color = Ak.TextFaint, fontSize = 9.sp, letterSpacing = 1.4.sp)
+            Text(row.title, color = Ak.TextDim, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            if (row.incomeCents > 0) {
-                Text(
-                    "+" + yuan(row.incomeCents),
-                    color = Ak.Income,
-                    fontSize = 11.sp,
-                    style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                )
-                Spacer(Modifier.width(8.dp))
-            }
-            if (row.expenseCents > 0) {
-                Text(
-                    "-" + yuan(row.expenseCents),
-                    color = Ak.Expense,
-                    fontSize = 11.sp,
-                    style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                )
-            }
+            AkFormattedAmount(
+                cents = net,
+                role = AkAmountRole.META_CURRENCY,
+                signMode = AkAmountSignMode.SIGNED_NET,
+                color = when {
+                    net > 0L -> Ak.Income
+                    net < 0L -> Ak.Expense
+                    else -> Ak.TextDim
+                },
+            )
         }
-        AkLine()
+        AkInsetDivider()
     }
 }
 
@@ -1781,30 +1833,30 @@ private fun PeriodStrip(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp),
+                .padding(start = AkSpace.md, end = AkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 if (expanded) "全部 ${items.size} 项（最新在前）" else "左右滑动翻阅历史",
                 color = Ak.TextFaint,
-                fontSize = 10.sp,
-                letterSpacing = 0.5.sp,
+                style = AkType.meta,
             )
             Spacer(Modifier.weight(1f))
             val latestKey = items.last().first
             if (selectedKey != latestKey) {
                 TextButton(onClick = { onSelect(latestKey) }) {
-                    Text("回${items.last().second}", color = Ak.TextDim, fontSize = 11.sp)
+                    Text("回${items.last().second}", color = Ak.TextDim, style = AkType.metaStrong)
                 }
             }
             TextButton(onClick = onToggle) {
-                Text(if (expanded) "收起" else "展开", color = Ak.accent, fontSize = 11.sp)
+                Text(if (expanded) "收起" else "展开", color = Ak.accentText, style = AkType.metaStrong)
             }
         }
         if (expanded) {
             val newestFirst = items.asReversed()
+            val columns = if (LocalDensity.current.fontScale > 1.15f) 3 else 4
             Column(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
-                newestFirst.chunked(5).forEach { row ->
+                newestFirst.chunked(columns).forEach { row ->
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -1816,7 +1868,7 @@ private fun PeriodStrip(
                                 StripChip(key, label, key == selectedKey, onSelect)
                             }
                         }
-                        repeat(5 - row.size) { Box(Modifier.weight(1f)) {} }
+                        repeat(columns - row.size) { Box(Modifier.weight(1f)) {} }
                     }
                 }
             }
@@ -1852,15 +1904,16 @@ private fun StripChip(
         Modifier
             .fillMaxWidth()
             .background(akChipBackground(selected))
-            .clickable(interactionSource = interaction, indication = null) { onSelect(key) }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .selectable(selected = selected, interactionSource = interaction, indication = null) { onSelect(key) }
+            .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+            .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            color = if (selected) Ak.onAccent else Ak.Text,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = akChipText(selected),
+            style = AkType.metaStrong,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
     }
 }

@@ -1,14 +1,13 @@
 ﻿package com.morchid.ecardledger.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,10 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -43,22 +42,20 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * 配色与界面零件。
  *
  * ## 视觉方向（修正过两次）
  *
- * 《明日方舟》在这里是**动画与排布**的参考 —— 切角面板、细线分割、大写拉丁副标题、
- * 干脆的短动画、硬反馈（无涟漪）。**配色不照搬它的黑黄**。
+ * 《明日方舟》在这里是**动画与排布**的参考 —— 细线分割、
+ * 干脆的短动画。**配色不照搬它的黑黄**。
  *
  * 底色和主题色是**两件事**，各自可换：
  *  - 底色：默认**半透明**（近白底 + 半透明白面板，压住风景图是毛玻璃），另有纯白/雾灰/深青
@@ -168,6 +165,14 @@ object Ak {
     var gridLine: Color by mutableStateOf(Color(0x0A0B1F26))
         internal set
 
+    var restingOutline by mutableStateOf(fieldOutline(PanelSolid, TextDim))
+        private set
+
+    var accentText by mutableStateOf(accent.readableOn(PanelSolid))
+        private set
+
+    init { apply(base, AkAccent.AQUA) }
+
     internal fun apply(b: AkBase, a: AkAccent) {
         base = b
         accent = a.color
@@ -179,7 +184,7 @@ object Ak {
                 Panel = Color(0xB3FFFFFF); PanelHigh = Color(0xCCFFFFFF)
                 PanelSolid = Color(0xFFFFFFFF)
                 Scrim = Color(0xD9FFFFFF); ScrimLight = Color(0x99FFFFFF)
-                Line = Color(0x1F0B1F26); LineStrong = Color(0x330B1F26)
+                Line = Color(0x140B1F26); LineStrong = Color(0x260B1F26)
                 Text = Color(0xFF0E1C22); TextDim = Color(0xFF5A6C74); TextFaint = Color(0x8C5A6C74)
                 Income = Color(0xFF12A66A); Expense = Color(0xFFE0484D); Warning = Color(0xFFD9822B)
                 gridLine = Color(0x0A0B1F26)
@@ -189,7 +194,7 @@ object Ak {
                 Panel = Color(0xFFF7FAFB); PanelHigh = Color(0xFFEDF2F4)
                 PanelSolid = Color(0xFFFFFFFF)
                 Scrim = Color(0xF2FFFFFF); ScrimLight = Color(0xCCFFFFFF)
-                Line = Color(0x1A0B1F26); LineStrong = Color(0x330B1F26)
+                Line = Color(0x120B1F26); LineStrong = Color(0x240B1F26)
                 Text = Color(0xFF0E1C22); TextDim = Color(0xFF5A6C74); TextFaint = Color(0x8C5A6C74)
                 Income = Color(0xFF12A66A); Expense = Color(0xFFE0484D); Warning = Color(0xFFD9822B)
                 gridLine = Color(0x080B1F26)
@@ -199,7 +204,7 @@ object Ak {
                 Panel = Color(0xE6FFFFFF); PanelHigh = Color(0xF2FFFFFF)
                 PanelSolid = Color(0xFFFFFFFF)
                 Scrim = Color(0xE6FFFFFF); ScrimLight = Color(0xB3FFFFFF)
-                Line = Color(0x240B1F26); LineStrong = Color(0x380B1F26)
+                Line = Color(0x170B1F26); LineStrong = Color(0x290B1F26)
                 Text = Color(0xFF101E24); TextDim = Color(0xFF55666E); TextFaint = Color(0x8C55666E)
                 Income = Color(0xFF0F9A62); Expense = Color(0xFFD64247); Warning = Color(0xFFC97A26)
                 gridLine = Color(0x0D0B1F26)
@@ -209,7 +214,7 @@ object Ak {
                 Panel = Color(0x14FFFFFF); PanelHigh = Color(0x24FFFFFF)
                 PanelSolid = Color(0xFF0C1F26)
                 Scrim = Color(0xE6061317); ScrimLight = Color(0x99061317)
-                Line = Color(0x1FFFFFFF); LineStrong = Color(0x42FFFFFF)
+                Line = Color(0x14FFFFFF); LineStrong = Color(0x2BFFFFFF)
                 Text = Color(0xFFE9F6F8); TextDim = Color(0xFF93AEB4); TextFaint = Color(0x70FFFFFF)
                 Income = Color(0xFF45E0A0); Expense = Color(0xFFFF6B7A); Warning = Color(0xFFFFA24B)
                 gridLine = Color(0x0AFFFFFF)
@@ -220,7 +225,7 @@ object Ak {
                 Panel = Color(0xB8212D58); PanelHigh = Color(0xDB2C3B70)
                 PanelSolid = Color(0xFF1F2B52)
                 Scrim = Color(0xE6172042); ScrimLight = Color(0xA6172042)
-                Line = Color(0x429EB8FF); LineStrong = Color(0x70C68BFF)
+                Line = Color(0x1F9EB8FF); LineStrong = Color(0x3DC68BFF)
                 Text = Color(0xFFF4F7FF); TextDim = Color(0xFFB6C4E8); TextFaint = Color(0x8FB6C4E8)
                 Income = Color(0xFF4CE8BD); Expense = Color(0xFFFF7597); Warning = Color(0xFFFFBE64)
                 gridLine = Color(0x149EB8FF)
@@ -231,7 +236,7 @@ object Ak {
                 Panel = Color(0xEBFCF9F4); PanelHigh = Color(0xFFF3ECE0)
                 PanelSolid = Color(0xFFFCF9F4)
                 Scrim = Color(0xEBFAF5EC); ScrimLight = Color(0xB8FAF5EC)
-                Line = Color(0x2B8C5B3E); LineStrong = Color(0x4AD97757)
+                Line = Color(0x1A8C5B3E); LineStrong = Color(0x33D97757)
                 Text = Color(0xFF2B221B); TextDim = Color(0xFF6B5B4E); TextFaint = Color(0x996B5B4E)
                 Income = Color(0xFF2D8A68); Expense = Color(0xFFC94F42); Warning = Color(0xFFD97757)
                 gridLine = Color(0x128C5B3E)
@@ -242,12 +247,19 @@ object Ak {
                 Panel = Color(0xEB212121); PanelHigh = Color(0xFF2C2C2C)
                 PanelSolid = Color(0xFF212121)
                 Scrim = Color(0xEB171717); ScrimLight = Color(0xB3171717)
-                Line = Color(0x26FFFFFF); LineStrong = Color(0x45FFFFFF)
+                Line = Color(0x14FFFFFF); LineStrong = Color(0x29FFFFFF)
                 Text = Color(0xFFECECEC); TextDim = Color(0xFFA3A3A3); TextFaint = Color(0x78A3A3A3)
                 Income = Color(0xFF19C37D); Expense = Color(0xFFF87171); Warning = Color(0xFFFBBF24)
                 gridLine = Color(0x0DFFFFFF)
             }
         }
+        accentText = accent.readableOnBoth(Bg, PanelSolid)
+        TextDim = TextDim.readableOnBoth(Bg, PanelSolid)
+        restingOutline = fieldOutline(PanelSolid, TextDim)
+        TextFaint = TextFaint.copy(alpha = 1f).readableOnBoth(Bg, PanelSolid)
+        Income = Income.readableOnBoth(Bg, PanelSolid)
+        Expense = Expense.readableOnBoth(Bg, PanelSolid)
+        Warning = Warning.readableOnBoth(Bg, PanelSolid)
     }
 
     /** 主题色的淡化版：给描边、装饰线用 */
@@ -523,105 +535,152 @@ fun GeminiAuroraArt(modifier: Modifier = Modifier) {
 }
 
 /**
- * 面板：默认方舟硬切角；切换为 Gemini 星辉/星云风时自动切换为柔和星云玻璃卡片 + 蓝紫粉极光描边与星芒徽记。
- *
- * @param accent 左上角的小色块；null 不画
- * @param tag 右上角的短标签（如 "TODAY"）
+ * 克制焦点块（表面 ③）：仅用于单屏唯一焦点（异常提示、日历网格、合并预算条、AI 点评或独立输入表单）。
+ * 遵循「视口单焦点边框预算 ≤ 1」，严禁拿来堆砌整页卡片墙。
  */
 @Composable
-fun AkPanel(
+fun AkFocusBlock(
     modifier: Modifier = Modifier,
-    accent: Color? = null,
-    tag: String? = null,
-    contentPadding: Dp = 14.dp,
+    tone: Color? = null,
+    bordered: Boolean = true,
+    contentPadding: Dp = AkLayout.inset,
     content: @Composable () -> Unit,
 ) {
-    val style = Ak.visualStyle
-    val brand = style.isAiBrand
-    val cornerDp = when (style) {
-        AkVisualStyle.GEMINI, AkVisualStyle.QWEN -> 16.dp
-        AkVisualStyle.CLAUDE -> 14.dp
-        AkVisualStyle.DEEPSEEK, AkVisualStyle.CHATGPT -> 12.dp
-        AkVisualStyle.ARKNIGHTS -> 0.dp
-    }
-    val shape: Shape = if (brand) RoundedCornerShape(cornerDp) else AkCutCorner()
-    val panelWash: Brush = when (style) {
-        AkVisualStyle.GEMINI -> {
-            val a = if (Ak.base.isLight) 0.08f else 0.14f
-            Brush.linearGradient(listOf(Color(0xFF8B6EFF).copy(alpha = a), Color(0xFFD06BFF).copy(alpha = a * 0.65f), Color.Transparent))
-        }
-        AkVisualStyle.DEEPSEEK -> {
-            val a = if (Ak.base.isLight) 0.06f else 0.12f
-            Brush.linearGradient(listOf(Color(0xFF4D6BFE).copy(alpha = a), Color(0xFF38BDF8).copy(alpha = a * 0.45f), Color.Transparent))
-        }
-        AkVisualStyle.QWEN -> {
-            val a = if (Ak.base.isLight) 0.07f else 0.13f
-            Brush.linearGradient(listOf(Color(0xFF615CED).copy(alpha = a), Color(0xFF9E6BFF).copy(alpha = a * 0.55f), Color.Transparent))
-        }
-        AkVisualStyle.CLAUDE -> {
-            val a = if (Ak.base.isLight) 0.05f else 0.10f
-            Brush.linearGradient(listOf(Color(0xFFD97757).copy(alpha = a), Color.Transparent))
-        }
-        else -> SolidColor(Color.Transparent)
-    }
-    Box(
-        modifier
-            .clip(shape)
-            .background(Ak.Panel)
-            .background(panelWash)
-            .border(if (style == AkVisualStyle.GEMINI || style == AkVisualStyle.QWEN) 1.2.dp else 1.dp, Ak.panelBorderBrush, shape),
-    ) {
-        if (accent != null) {
-            if (brand) {
-                Box(
-                    Modifier
-                        .padding(start = 1.dp, top = 12.dp)
-                        .size(width = 3.dp, height = 22.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(
-                            if (accent == Ak.accent) Ak.accentVerticalBrush else SolidColor(accent),
-                        ),
-                )
-            } else {
-                Box(
-                    Modifier
-                        .padding(start = 1.dp, top = 1.dp)
-                        .size(width = 3.dp, height = 22.dp)
-                        .background(accent),
-                )
-            }
-        }
-        Column(Modifier.padding(contentPadding)) {
-            if (tag != null) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (brand) {
-                        BrandEmblem(style = style, size = 10.dp)
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Text(
-                        tag,
-                        color = Ak.TextFaint,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.6.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-            }
+    val shape = RoundedCornerShape(AkRadius.card)
+    val baseFill = if (Ak.base.isLight) Ak.Panel else Ak.PanelSolid.copy(alpha = 0.88f)
+    val tint = tone?.copy(alpha = if (Ak.base.isLight) 0.06f else 0.11f) ?: Color.Transparent
+    val borderColor = tone?.copy(alpha = 0.28f) ?: Ak.Line
+    val mod = modifier
+        .clip(shape)
+        .background(baseFill)
+        .background(tint)
+        .let { if (bordered) it.border(0.5.dp, borderColor, shape) else it }
+        .padding(contentPadding)
+    Column(mod) {
+        CompositionLocalProvider(LocalContentColor provides Ak.Text) {
             content()
         }
     }
 }
 
-/** 区块标题：黄条 + 中文 + 大写拉丁 + 一条延伸的细线 */
+/**
+ * 通栏微明度色带（表面 ②）：0dp 全宽、无左右边框，仅用微弱明度阶梯 + 上下 0.5dp 发丝线承接汇总条与图表读数。
+ */
+@Composable
+fun AkTonalBand(
+    modifier: Modifier = Modifier,
+    topDivider: Boolean = true,
+    bottomDivider: Boolean = true,
+    horizontalPadding: Dp = AkLayout.pagePadding,
+    verticalPadding: Dp = AkSpace.md,
+    content: @Composable () -> Unit,
+) {
+    val fill = when (Ak.base) {
+        AkBase.WHITE -> Color(0xFFF6F8FA)
+        AkBase.FROST -> Color(0x78FFFFFF)
+        AkBase.MIST -> Color(0x88FFFFFF)
+        AkBase.CLAUDE -> Color(0x99FBF7F0)
+        AkBase.DARK -> Color(0x16FFFFFF)
+        AkBase.GEMINI -> Color(0x52212D58)
+        AkBase.CHATGPT -> Color(0x99212121)
+    }
+    Column(modifier.fillMaxWidth().background(fill)) {
+        if (topDivider) AkLine()
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides Ak.Text) {
+                content()
+            }
+        }
+        if (bottomDivider) AkLine()
+    }
+}
+
+/**
+ * 画布直铺段落标题（表面 ①）：用于无框账簿与报刊式统计段落，靠清晰字重与宏观留白建立层级。
+ */
+@Composable
+fun AkSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    horizontalPadding: Dp = AkLayout.pagePadding,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = AkSpace.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = Ak.Text,
+                style = AkType.sectionTitle,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(AkSpace.xs))
+                Text(
+                    subtitle,
+                    color = Ak.TextDim,
+                    style = AkType.meta,
+                )
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(AkSpace.sm))
+            trailing()
+        }
+    }
+}
+
+/** 内缩发丝分隔线：行间极轻分层（Linear 级低存在感） */
+@Composable
+fun AkInsetDivider(
+    modifier: Modifier = Modifier,
+    startIndent: Dp = AkLayout.pagePadding,
+    endIndent: Dp = AkLayout.pagePadding,
+) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .padding(start = startIndent, end = endIndent)
+            .height(0.5.dp)
+            .background(Ak.Line),
+    )
+}
+
+/** 兼容旧调用的 tag 参数，不再显示装饰副标。默认使用克制 10dp 圆角与感知级发丝边。 */
+@Composable
+fun AkPanel(
+    modifier: Modifier = Modifier,
+    accent: Color? = null,
+    tag: String? = null,
+    contentPadding: Dp = AkLayout.inset,
+    quiet: Boolean = false,
+    emphasized: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(AkRadius.card)
+    val tint = if (emphasized && !quiet) (accent ?: Ak.accent).copy(alpha = 0.05f) else Color.Transparent
+    Column(
+        modifier.clip(shape).background(Ak.Panel).background(tint)
+            .border(0.5.dp, Ak.Line, shape).padding(contentPadding),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides Ak.Text) {
+            content()
+        }
+    }
+}
+
 @Composable
 fun AkSectionTitle(
     cn: String,
-    latin: String,
+    latin: String = "",
     modifier: Modifier = Modifier,
     trailing: @Composable (() -> Unit)? = null,
 ) {
@@ -631,46 +690,32 @@ fun AkSectionTitle(
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(width = 3.dp, height = 16.dp)
-                .background(Ak.accentVerticalBrush),
-        )
-        Spacer(Modifier.width(8.dp))
         Text(
             cn,
             color = Ak.Text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
+            style = AkType.sectionTitle,
         )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            latin.uppercase(),
-            color = Ak.TextFaint,
-            fontSize = 10.sp,
-            letterSpacing = 2.sp,
-        )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(AkSpace.md))
         Box(
             Modifier
                 .weight(1f)
-                .height(1.dp)
+                .height(0.5.dp)
                 .background(Ak.Line),
         )
         if (trailing != null) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(AkSpace.sm))
             trailing()
         }
     }
 }
 
-/** 细分割线；[strong] 时更亮一档 */
+/** 极细感知分割线（默认 0.5dp；[strong] 时 1dp 更亮一档） */
 @Composable
 fun AkLine(modifier: Modifier = Modifier, strong: Boolean = false) {
     Box(
         modifier
             .fillMaxWidth()
-            .height(1.dp)
+            .height(if (strong) 1.dp else 0.5.dp)
             .background(if (strong) Ak.LineStrong else Ak.Line),
     )
 }
@@ -701,19 +746,29 @@ fun AkSlashes(
     )
 }
 
-/** 等宽数字排版（Tabular Numerals）：让列表与报表中的金额小数点严格竖直对齐 */
-internal const val AkTnumFeature: String = "tnum"
+// Only the current string is composed. A cancelled transition cannot retain a visible old balance.
+@Composable
+internal fun Modifier.amountChange(value: String): Modifier {
+    val opacity = remember { Animatable(1f) }
+    LaunchedEffect(value) {
+        if (value == "****") {
+            opacity.snapTo(1f)
+        } else {
+            opacity.snapTo(0.76f)
+            opacity.animateTo(1f, tween(AkMotion.value))
+        }
+    }
+    return graphicsLayer { alpha = opacity.value }
+}
 
 /**
- * 金额数字：大字号 + 小一号的货币符号 + 等宽数字对齐。
- * 方舟的数字排版很有辨识度 —— 金额本身是主角，符号和单位都退到后面。
+ * 兼容旧金额签名：统一收敛到 AkType 语义字阶（新代码一律优先使用 [AkFormattedAmount]）。
  */
 @Composable
 fun AkAmount(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = Ak.Text,
-    fontSize: Int = 34,
     prefix: String = "¥",
     suffix: String? = null,
 ) {
@@ -721,148 +776,65 @@ fun AkAmount(
         Text(
             prefix,
             color = color.copy(alpha = 0.7f),
-            fontSize = (fontSize * 0.45f).sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(bottom = (fontSize * 0.12f).dp),
+            style = AkType.summaryAmount,
+            modifier = Modifier.padding(bottom = AkSpace.xs),
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(AkSpace.xs))
         Text(
             text,
             color = color,
-            fontSize = fontSize.sp,
-            fontWeight = FontWeight.Bold,
-            style = TextStyle(fontFeatureSettings = AkTnumFeature),
+            style = AkType.displayAmount,
+            modifier = Modifier.amountChange(text),
         )
         if (suffix != null) {
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(AkSpace.xs))
             Text(
                 suffix,
                 color = Ak.TextFaint,
-                fontSize = (fontSize * 0.35f).sp,
-                modifier = Modifier.padding(bottom = (fontSize * 0.14f).dp),
+                style = AkType.meta,
+                modifier = Modifier.padding(bottom = AkSpace.xs),
             )
         }
     }
 }
 
-/** 二级页统一顶栏：半透明底 + 状态栏留白 + 主题色竖条 + 中文主标题 + 大写拉丁副标 + 细底线 */
 @Composable
 fun AkTopBar(
     title: String,
-    latin: String,
+    latin: String = "",
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(Ak.Scrim)
-            .statusBarsPadding(),
+    Row(
+        modifier.fillMaxWidth().background(Ak.PanelSolid).statusBarsPadding().padding(horizontal = AkSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) {
-                Text("返回", color = Ak.TextDim, fontSize = 14.sp)
-            }
-            if (Ak.isBrandStyle) {
-                BrandEmblem(style = Ak.visualStyle, size = 16.dp)
-            } else {
-                Box(
-                    Modifier
-                        .size(width = 3.dp, height = 16.dp)
-                        .background(Ak.accent),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    color = Ak.Text,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    latin.uppercase(),
-                    color = Ak.TextFaint,
-                    fontSize = 9.sp,
-                    letterSpacing = 1.6.sp,
-                )
-            }
-            if (trailing != null) {
-                trailing()
-            }
+        TextButton(onClick = onBack) {
+            androidx.compose.material3.Icon(AppIcons.ArrowBack, null, Modifier.size(20.dp), tint = Ak.TextDim)
+            Spacer(Modifier.width(AkSpace.xs))
+            Text("返回", color = Ak.TextDim, style = AkType.control)
         }
-        AkLine()
+        Text(title, Modifier.weight(1f), color = Ak.Text, style = AkType.titleBar, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        trailing?.invoke()
     }
 }
 
-/**
- * 底部非打断式轻提示条（替代频繁弹出的模态 AlertDialog）。
- * 带切角、主题色竖条与关闭按钮，可点击立刻收起，也可由调用方定时自动消退。
- */
 @Composable
-fun AkToastBanner(
-    message: String,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val closeInteraction = remember { MutableInteractionSource() }
-    val shape: Shape = if (Ak.isBrandStyle) RoundedCornerShape(14.dp) else AkCutCorner(cut = 8.dp)
-    Box(
-        modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Ak.PanelSolid)
-            .border(1.dp, if (Ak.isBrandStyle) Ak.panelBorderBrush else SolidColor(Ak.LineStrong), shape),
+fun AkToastBanner(message: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(AkRadius.control)
+    Row(
+        modifier.fillMaxWidth().background(Ak.PanelSolid, shape).border(0.5.dp, Ak.Line, shape)
+            .padding(start = AkSpace.md),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (Ak.isBrandStyle) {
-                BrandEmblem(style = Ak.visualStyle, size = 14.dp)
-            } else {
-                Box(
-                    Modifier
-                        .size(width = 3.dp, height = 18.dp)
-                        .background(Ak.accent),
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                message,
-                color = Ak.Text,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "×",
-                color = Ak.TextDim,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clickable(
-                        interactionSource = closeInteraction,
-                        indication = null,
-                        onClick = onDismiss,
-                    )
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
+        Text(message, Modifier.weight(1f), color = Ak.Text, style = AkType.body,
+            maxLines = 3, overflow = TextOverflow.Ellipsis)
+        androidx.compose.material3.IconButton(onClick = onDismiss) {
+            androidx.compose.material3.Icon(AppIcons.Close, "关闭", tint = Ak.TextDim)
         }
     }
 }
-
 /** 状态小标签：细边框 + 彩色文字 */
 @Composable
 fun AkTag(
@@ -872,23 +844,22 @@ fun AkTag(
 ) {
     Box(
         modifier
-            .clip(RoundedCornerShape(1.dp))
-            .border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(1.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .clip(RoundedCornerShape(AkRadius.chip))
+            .border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(AkRadius.chip))
+            .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
     ) {
         Text(
             text,
             color = color,
-            fontSize = 10.sp,
-            letterSpacing = 0.5.sp,
+            style = AkType.metaStrong,
         )
     }
 }
 
 /**
  * 背景装饰：
- *  - 默认方舟模式：极暗网格 + 右上角斜向色块；
- *  - Gemini 极光星辉模式：蓝紫粉柔和极光光晕 + 细腻星点微光。
+ *  - 默认方舟模式：低对比网格；
+ *  - Gemini 极光星辉模式：蓝紫粉柔和极光光晕。
  * 用 drawBehind 画，不给布局增加任何节点。
  */
 @Composable
@@ -952,17 +923,6 @@ fun AkBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit)
                             radius = size.width * 0.68f,
                             center = Offset(size.width * 0.80f, size.height * 0.85f),
                         )
-                        val starColor = if (light) Color(0x4D8B6EFF) else Color(0x75E5EEFF)
-                        listOf(
-                            Triple(0.14f, 0.12f, 2.2f),
-                            Triple(0.84f, 0.22f, 2.8f),
-                            Triple(0.68f, 0.08f, 1.8f),
-                            Triple(0.26f, 0.66f, 2.0f),
-                            Triple(0.90f, 0.58f, 2.4f),
-                            Triple(0.18f, 0.88f, 1.8f),
-                        ).forEach { (fx, fy, r) ->
-                            drawCircle(starColor, radius = r.dp.toPx(), center = Offset(size.width * fx, size.height * fy))
-                        }
                     }
 
                     AkVisualStyle.DEEPSEEK -> {
@@ -1079,13 +1039,6 @@ fun AkBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit)
                             drawLine(lineColor, Offset(0f, y), Offset(size.width, y), 1f)
                             y += step
                         }
-                        val band = Path().apply {
-                            moveTo(size.width * 0.72f, 0f)
-                            lineTo(size.width, 0f)
-                            lineTo(size.width, size.height * 0.16f)
-                            close()
-                        }
-                        drawPath(band, Ak.accentGlow)
                     }
                 }
             },
@@ -1098,16 +1051,15 @@ fun AkBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit)
 @Composable
 fun AkEmpty(text: String, modifier: Modifier = Modifier) {
     Column(
-        modifier.padding(24.dp),
+        modifier.padding(AkSpace.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AkSlashes(count = 4, color = Ak.LineStrong)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(AkSpace.md))
         Text(
             text,
             color = Ak.TextDim,
-            fontSize = 13.sp,
-            lineHeight = 20.sp,
+            style = AkType.body,
         )
     }
 }
@@ -1120,7 +1072,7 @@ fun AkProgress(
     color: Color = Ak.accent,
     trackColor: Color = Ak.Line,
 ) {
-    val shape = if (Ak.isBrandStyle) RoundedCornerShape(4.dp) else RoundedCornerShape(0.dp)
+    val shape = RoundedCornerShape(AkRadius.pill)
     Box(
         modifier
             .fillMaxWidth()
@@ -1163,13 +1115,13 @@ fun rememberDismissKeyboard(): () -> Unit {
 @Composable
 fun akChipBackground(selected: Boolean): Color = animateColorAsState(
     targetValue = if (selected) Ak.accent else Ak.PanelHigh,
-    animationSpec = tween(durationMillis = 220),
+    animationSpec = tween(durationMillis = AkMotion.selection),
     label = "chip-bg",
 ).value
 
 @Composable
 fun akChipText(selected: Boolean): Color = animateColorAsState(
     targetValue = if (selected) Ak.onAccent else Ak.Text,
-    animationSpec = tween(durationMillis = 220),
+    animationSpec = tween(durationMillis = AkMotion.selection),
     label = "chip-text",
 ).value

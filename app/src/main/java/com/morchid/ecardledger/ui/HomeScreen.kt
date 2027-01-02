@@ -1,61 +1,28 @@
 ﻿package com.morchid.ecardledger.ui
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import com.morchid.ecardledger.data.Account
 import com.morchid.ecardledger.data.AmountExpression
 import com.morchid.ecardledger.data.AutoCategory
@@ -168,7 +135,6 @@ fun HomeScreen(
             when (tab) {
                 0 -> TransactionList(
                     entries = state.visibleEntries,
-                    accounts = state.accounts,
                     // 没绑校园卡时别叫用户去点「同步」—— 那时同步没东西可同步
                     emptyHint = if (state.loggedIn) {
                         "还没有记录，点右上角「同步」抓取校园卡流水"
@@ -268,139 +234,138 @@ internal fun AssetsCard(
     // 有账户但余额是 0 且需要手动维护 —— 提示去哪儿填
     val hasUnfilledManual = visibleAccounts.any { it.balanceManual && balanceOf(it) == 0L }
 
-    // 统一使用 AkPanel 切角面板：在资产页里与上方的今日流水/预算/分类占比左右严丝合缝对齐
-    AkPanel(
-        modifier = if (showTotal) {
-            Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
-        } else {
-            Modifier.fillMaxWidth()
-        },
-        tag = "ACCOUNTS",
-        accent = Ak.accent,
-    ) {
-        Column {
-            if (showTotal) {
-                Text("总资产", color = Ak.TextDim, style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (state.balanceHidden) "¥ ****" else "¥ " + yuan(totalCents),
+    // 画布直铺账户区（零外框卡片），靠清晰标题、等宽右对齐金额与内缩发丝线建立账簿秩序
+    Column(Modifier.fillMaxWidth()) {
+        if (showTotal) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.md)) {
+                Text("总资产", color = Ak.TextDim, style = AkType.control)
+                Spacer(Modifier.height(AkSpace.xs))
+                AkFormattedAmount(
+                    cents = totalCents,
+                    role = AkAmountRole.SUMMARY,
+                    signMode = AkAmountSignMode.UNSIGNED,
                     color = Ak.Text,
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontFeatureSettings = AkTnumFeature,
-                    ),
-                    fontWeight = FontWeight.Bold,
+                    hidden = state.balanceHidden,
+                    spokenPrefix = "总资产",
                 )
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(width = 3.dp, height = 14.dp)
-                            .background(Ak.accent),
+                Spacer(Modifier.height(AkSpace.xs))
+                Text(
+                    "${visibleAccounts.size} 个账户 · 上次同步 " + (state.lastSync ?: "从未"),
+                    color = Ak.TextDim,
+                    style = AkType.meta,
+                )
+            }
+        } else {
+            AkSectionHeader(
+                title = "我的账户",
+                subtitle = state.card?.let { "${it.cardName} · ${it.ownerName}" },
+            )
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
+            if (showTotal) {
+                state.card?.let { card ->
+                    Text(
+                        card.cardName + " · " + card.ownerName,
+                        style = AkType.meta,
+                        color = Ak.TextFaint,
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text("账户", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
-                    Text("BALANCE", color = Ak.TextFaint, fontSize = 10.sp, letterSpacing = 2.sp)
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "${visibleAccounts.size} 个账户 · 上次同步 " + (state.lastSync ?: "从未"),
-                color = Ak.TextDim,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            state.card?.let { card ->
-                Text(
-                    card.cardName + " · " + card.ownerName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Ak.TextFaint,
-                )
-            }
             if (state.cardStatus.frozen || state.cardStatus.lost) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    buildString {
-                        append("⚠️ 校园卡异常：")
-                        if (state.cardStatus.frozen) append("已冻结 ")
-                        if (state.cardStatus.lost) append("已挂失")
-                    }.trim(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Ak.Expense,
-                )
+                Spacer(Modifier.height(AkSpace.xs))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AppIcons.Warning, null, Modifier.size(18.dp), tint = Ak.Expense)
+                    Spacer(Modifier.width(AkSpace.sm))
+                    Text(
+                        buildString {
+                            append("校园卡异常：")
+                            if (state.cardStatus.frozen) append("已冻结 ")
+                            if (state.cardStatus.lost) append("已挂失")
+                        }.trim(),
+                        style = AkType.meta,
+                        color = Ak.Expense,
+                    )
+                }
             }
             if (state.cardStatus.pendingBalanceCents > 0L) {
                 Text(
                     if (state.balanceHidden) {
                         "待圈存余额：¥****（贴机后自动到账）"
                     } else {
-                        "待圈存余额：¥" + yuan(state.cardStatus.pendingBalanceCents) + "（贴机后自动到账）"
+                        "待圈存余额：${formatCurrencyUnsigned(state.cardStatus.pendingBalanceCents)}（贴机后自动到账）"
                     },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFeatureSettings = AkTnumFeature,
-                    ),
+                    style = AkType.meta,
                     color = Ak.TextDim,
                 )
             }
+        }
 
-            if (visibleAccounts.isEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "还没有账户。绑定校园卡、或在「我的 → 绑定中心」开启微信/支付宝。",
-                    color = Ak.TextDim,
-                    style = MaterialTheme.typography.bodySmall,
+        if (visibleAccounts.isEmpty()) {
+            Spacer(Modifier.height(AkSpace.sm))
+            Text(
+                "还没有账户。绑定校园卡、或在「我的 → 绑定中心」开启微信/支付宝。",
+                color = Ak.TextDim,
+                style = AkType.meta,
+                modifier = Modifier.padding(horizontal = AkLayout.pagePadding),
+            )
+        } else {
+            Spacer(Modifier.height(AkSpace.xs))
+            visibleAccounts.forEachIndexed { idx, account ->
+                val accountSpoken = formatSpokenRmb(
+                    cents = balanceOf(account),
+                    signMode = AkAmountSignMode.UNSIGNED,
+                    hidden = state.balanceHidden,
+                    prefixLabel = account.name,
                 )
-            } else {
-                Spacer(Modifier.height(10.dp))
-                AkLine()
-                Spacer(Modifier.height(6.dp))
-                visibleAccounts.forEachIndexed { idx, account ->
-                    val rowMod = if (onAccountClick != null) {
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { onAccountClick(account) }
-                            .padding(vertical = 7.dp)
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp)
-                    }
-                    Row(
-                        rowMod,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            account.name,
-                            color = Ak.Text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            (if (state.balanceHidden) "¥ ****" else "¥ " + yuan(balanceOf(account))) +
-                                if (account.balanceManual) " · 手动" else "",
-                            color = Ak.Text,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFeatureSettings = AkTnumFeature,
-                            ),
-                            fontWeight = FontWeight.Medium,
-                        )
-                        if (onAccountClick != null) {
-                            Spacer(Modifier.width(4.dp))
-                            Text("›", color = Ak.TextFaint, fontSize = 13.sp)
-                        }
-                    }
-                    if (idx < visibleAccounts.lastIndex) AkLine()
+                val rowMod = if (onAccountClick != null) {
+                    Modifier
+                        .fillMaxWidth()
+                        .pressBounce(scaleDown = 0.99f) { onAccountClick(account) }
+                        .semantics { contentDescription = accountSpoken }
+                        .sizeIn(minHeight = AkLayout.touch)
+                        .padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.sm)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = accountSpoken }
+                        .sizeIn(minHeight = AkLayout.touch)
+                        .padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.sm)
                 }
+                Row(
+                    rowMod,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        account.name,
+                        color = Ak.Text,
+                        style = AkType.bodyStrong,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(AkSpace.sm))
+                    AkFormattedAmount(
+                        cents = balanceOf(account),
+                        role = AkAmountRole.ACCOUNT_BALANCE,
+                        signMode = AkAmountSignMode.UNSIGNED,
+                        color = Ak.Text,
+                        hidden = state.balanceHidden,
+                        suffix = if (account.balanceManual) " · 手动" else null,
+                        attachSpokenSemantics = false,
+                    )
+                    if (onAccountClick != null) {
+                        Spacer(Modifier.width(AkSpace.xs))
+                        Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Ak.TextDim)
+                    }
+                }
+                if (idx < visibleAccounts.lastIndex) AkInsetDivider(startIndent = AkLayout.pagePadding, endIndent = AkLayout.pagePadding)
             }
+        }
 
-            // 没绑校园卡时给引导，而不是摆一个空余额
+        Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
             if (!state.loggedIn) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     "校园卡还没绑定。绑定后余额和流水会自动同步进来；" +
                         "不绑也能用手动记账、以及微信/支付宝的通知记账。",
@@ -420,7 +385,6 @@ internal fun AssetsCard(
                 )
             }
 
-            // 自动同步失败时的内联提示（不弹模态框，用户可点右上角「同步」重试）
             state.syncError?.let { text ->
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -429,15 +393,13 @@ internal fun AssetsCard(
                     color = Ak.Expense,
                 )
             }
-            // 频率限制 / 风控冻结期间：说明「为什么现在不能同步、还要等多久」。
-            // 这跟「失败」是两件事 —— 这里根本没发出请求，正是为了避免触发学校风控。
             state.syncBlockedReason?.let { text ->
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    "⏳ $text",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Ak.Warning,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AppIcons.Clock, null, Modifier.size(18.dp), tint = Ak.Warning)
+                    Spacer(Modifier.width(6.dp))
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = Ak.Warning)
+                }
             }
         }
     }
@@ -446,14 +408,11 @@ internal fun AssetsCard(
 @Composable
 private fun TransactionList(
     entries: List<LedgerEntry>,
-    accounts: List<Account>,
     emptyHint: String,
     onDeleteMany: (List<String>) -> Unit,
     onEdit: (LedgerEntry) -> Unit,
     onAdd: () -> Unit,
 ) {
-    val labelOf = remember(accounts) { accounts.associate { it.id to it.name } }
-
     // 批量管理：待确认的旧消息往往一次要删一堆，一条条点太折磨
     var bulkMode by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
@@ -509,7 +468,6 @@ private fun TransactionList(
                 items(entries, key = { it.orderId }) { entry ->
                     EntryRow(
                         entry = entry,
-                        accountLabel = labelOf[entry.accountId],
                         selectable = bulkMode,
                         checked = entry.orderId in selected,
                         onClick = {
@@ -563,18 +521,16 @@ internal fun AccountChips(
     state: UiState,
     onSelect: (String?) -> Unit,
     onToggleReview: () -> Unit,
+    allLabel: String = "全部",
 ) {
     Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = AkLayout.pagePadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FilterChip(
             selected = state.selectedAccountId == null && !state.reviewOnly,
             onClick = { onSelect(null) },
-            label = { Text("全部") },
+            label = { Text(allLabel) },
         )
         // 待确认的记录单独一个入口 —— 通知抓来但没认全的需要集中处理/清理
         if (state.needsReviewCount > 0) {
@@ -599,113 +555,158 @@ internal fun AccountChips(
 @Composable
 internal fun EntryRow(
     entry: LedgerEntry,
-    accountLabel: String?,
     selectable: Boolean = false,
     checked: Boolean = false,
+    compactTime: Boolean = false,
+    showExtendedMeta: Boolean = true,
+    showDivider: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val signMode = if (entry.isIncome) AkAmountSignMode.INCOME else AkAmountSignMode.EXPENSE
+    val amountColor = if (entry.isIncome) Ak.Income else Ak.Expense
+    val amountText = formatAmountDisplayString(entry.amountCents, signMode, showCurrency = false)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+
+    val metaText = if (showExtendedMeta) {
+        buildString {
+            val dateTime = entry.timeText.take(16)
+            append(if (compactTime) dateTime.substringAfter(' ') else dateTime)
+            append(" · ").append(entry.category.ifEmpty { "未分类" })
+        }
+    } else {
+        listOfNotNull(
+            entry.timeText.substringAfter(' ', "").take(5).takeIf { it.length == 5 && it[2] == ':' },
+            entry.category.ifBlank { "其他" },
+        ).joinToString(" · ")
+    }
+    val rowSpoken = "${entry.merchant}，${formatSpokenRmb(entry.amountCents, signMode)}，$metaText"
+
     Column(Modifier.fillMaxWidth()) {
-        Row(
+        BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .semantics { contentDescription = rowSpoken }
+                .sizeIn(minHeight = AkLayout.touch)
+                .padding(horizontal = AkLayout.pagePadding, vertical = AkSpace.sm),
         ) {
-            // 批量模式下每行前面加勾选框
-            if (selectable) {
-                Checkbox(checked = checked, onCheckedChange = { onClick() })
-                Spacer(Modifier.width(4.dp))
+            val leftOverheadPx = with(density) {
+                (AkLayout.rowIcon + AkSpace.md + if (selectable) 52.dp else 0.dp).roundToPx()
             }
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        entry.merchant,
-                        color = Ak.Text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (entry.isTransfer) {
-                        Spacer(Modifier.width(6.dp))
-                        MiniTag("转账", Ak.accentGlow, Ak.Text)
-                    }
-                    if (entry.kind == LedgerRepository.KIND_NEEDS_REVIEW) {
-                        Spacer(Modifier.width(6.dp))
-                        MiniTag("待确认", Ak.Expense.copy(alpha = 0.16f), Ak.Expense)
-                    }
+            val contentAvailPx = (constraints.maxWidth - leftOverheadPx).coerceAtLeast(1)
+            val amountWidthPx = measurer.measure(amountText, AkType.rowAmount).size.width
+            val gapPx = with(density) { AkSpace.md.roundToPx() }
+            val minMerchantIdentityPx = measurer.measure("校园书店文具", AkType.bodyStrong).size.width
+            val merchantWidthPx = measurer.measure(entry.merchant, AkType.bodyStrong).size.width
+            val stackAmount = (contentAvailPx - amountWidthPx - gapPx) < minOf(merchantWidthPx, minMerchantIdentityPx)
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                // 批量模式下每行前面加勾选框
+                if (selectable) {
+                    Checkbox(checked = checked, onCheckedChange = { onClick() })
+                    Spacer(Modifier.width(AkSpace.xs))
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    buildString {
-                        append(entry.timeText)
-                        accountLabel?.let { append(" · ").append(it) }
-                        if (entry.manual) append(" · 手动")
-                        if (entry.source == EntrySource.NOTIFICATION) append(" · 通知")
-                        if (entry.source == EntrySource.ACCESSIBILITY) append(" · 支付页")
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFeatureSettings = AkTnumFeature,
-                    ),
-                    color = Ak.TextDim,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (entry.tags.isNotEmpty()) {
-                    Spacer(Modifier.height(3.dp))
+                CategoryIconBadge(entry.category, AkLayout.rowIcon, decorative = true)
+                Spacer(Modifier.width(AkSpace.md))
+                Column(Modifier.weight(1f)) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
                     ) {
-                        entry.tags.forEach { tag ->
+                        Row(
+                            Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                "#$tag",
-                                color = Ak.accent,
-                                fontSize = 10.sp,
-                                modifier = Modifier
-                                    .background(Ak.accentGlow, RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                entry.merchant,
+                                color = Ak.Text,
+                                style = AkType.bodyStrong,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (entry.isTransfer) {
+                                Spacer(Modifier.width(AkSpace.sm))
+                                MiniTag("转账", Ak.accentGlow, Ak.Text)
+                            }
+                            if (entry.kind == LedgerRepository.KIND_NEEDS_REVIEW) {
+                                Spacer(Modifier.width(AkSpace.sm))
+                                MiniTag("待确认", Ak.Expense.copy(alpha = 0.16f), Ak.Expense)
+                            }
+                        }
+                        if (!stackAmount) {
+                            Spacer(Modifier.width(AkSpace.md))
+                            AkFormattedAmount(
+                                cents = entry.amountCents,
+                                role = AkAmountRole.DENSE_ROW,
+                                signMode = signMode,
+                                color = amountColor,
+                                attachSpokenSemantics = false,
                             )
                         }
                     }
-                }
-                if (entry.note.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(AkSpace.xs))
                     Text(
-                        entry.note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Ak.TextFaint,
-                        maxLines = 1,
+                        metaText,
+                        style = AkType.meta,
+                        color = if (showExtendedMeta) Ak.TextDim else Ak.TextFaint,
+                        maxLines = if (showExtendedMeta) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (stackAmount) {
+                        Spacer(Modifier.height(AkSpace.xs))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            AkFormattedAmount(
+                                cents = entry.amountCents,
+                                role = AkAmountRole.DENSE_ROW,
+                                signMode = signMode,
+                                color = amountColor,
+                                attachSpokenSemantics = false,
+                            )
+                        }
+                    }
+                    if (showExtendedMeta && entry.tags.isNotEmpty()) {
+                        Spacer(Modifier.height(AkSpace.xs))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(AkSpace.xs),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ) {
+                            entry.tags.forEach { tag ->
+                                Text(
+                                    "#$tag",
+                                    color = Ak.accentText,
+                                    style = AkType.metaStrong,
+                                    modifier = Modifier
+                                        .background(Ak.accentGlow, RoundedCornerShape(AkRadius.chip))
+                                        .padding(horizontal = AkSpace.sm, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    val preview = if (showExtendedMeta) entry.note.split(" · ")
+                        .map { it.trim() }
+                        .filterNot { it.startsWith("付款方式：") || it.startsWith("支付方式：") }
+                        .joinToString(" · ") else ""
+                    if (preview.isNotBlank()) {
+                        Spacer(Modifier.height(AkSpace.xs))
+                        Text(
+                            preview,
+                            style = AkType.meta,
+                            color = Ak.TextFaint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    (if (entry.isIncome) "+" else "-") + yuan(entry.amountCents),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFeatureSettings = AkTnumFeature,
-                    ),
-                    color = if (entry.isIncome) Ak.Income else Ak.Expense,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    entry.category.ifEmpty { "未分类" },
-                    color = Ak.TextDim,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .background(Ak.PanelHigh, RoundedCornerShape(3.dp))
-                        .border(1.dp, Ak.Line, RoundedCornerShape(3.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
         }
-        AkLine(Modifier.padding(horizontal = 16.dp))
+        if (showDivider) {
+            AkInsetDivider(startIndent = AkLayout.rowDividerIndent, endIndent = AkLayout.pagePadding)
+        }
     }
 }
 
@@ -714,10 +715,10 @@ private fun MiniTag(text: String, bgColor: Color, textColor: Color = Ak.Text) {
     Text(
         text,
         color = textColor,
-        style = MaterialTheme.typography.labelSmall,
+        style = AkType.metaStrong,
         modifier = Modifier
-            .background(bgColor, RoundedCornerShape(3.dp))
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+            .background(bgColor, RoundedCornerShape(AkRadius.chip))
+            .padding(horizontal = AkSpace.sm, vertical = 2.dp),
     )
 }
 
@@ -794,33 +795,52 @@ internal fun CategoryPickerDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Ak.PanelSolid,
-        titleContentColor = Ak.Text,
-        textContentColor = Ak.Text,
-        title = { Text(entry.merchant) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+    EntrySheet(onDismiss) {
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)) {
+            AkFocusBlock(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CategoryIconBadge(entry.category, 44.dp)
+                    Spacer(Modifier.width(AkSpace.md))
+                    Column {
+                        Text(entry.merchant, color = Ak.Text, style = AkType.bodyStrong)
+                        if (needsReview) {
+                            Text("金额待确认", color = Ak.Text, style = AkType.summaryAmount)
+                        } else {
+                            AkFormattedAmount(
+                                cents = entry.amountCents,
+                                role = AkAmountRole.SUMMARY,
+                                signMode = if (entry.isIncome) AkAmountSignMode.INCOME else AkAmountSignMode.EXPENSE,
+                                color = Ak.Text,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(AkSpace.sm))
                 Text(
-                    entry.timeText + " · " + yuan(entry.amountCents) + " 元 · " + entry.kind,
-                    style = MaterialTheme.typography.bodySmall,
+                    listOfNotNull(entry.timeText.take(16), accounts.firstOrNull { it.id == entry.accountId }?.name,
+                        entry.kind, when (entry.source) {
+                            EntrySource.NOTIFICATION -> "通知"
+                            EntrySource.ACCESSIBILITY -> "支付页"
+                            else -> if (entry.manual) "手动" else null
+                        }).joinToString(" · "),
+                    style = AkType.meta,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (currentTags.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(AkSpace.sm))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(AkSpace.xs),
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                     ) {
                         currentTags.forEach { tag ->
                             Text(
                                 "#$tag",
-                                color = Ak.accent,
-                                fontSize = 10.sp,
+                                color = Ak.accentText,
+                                style = AkType.metaStrong,
                                 modifier = Modifier
-                                    .background(Ak.accentGlow, RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    .background(Ak.accentGlow, RoundedCornerShape(AkRadius.chip))
+                                    .padding(horizontal = AkSpace.sm, vertical = 2.dp),
                             )
                         }
                     }
@@ -849,6 +869,7 @@ internal fun CategoryPickerDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
 
                 // 改名（展开才显示输入框）
                 if ((onRename != null || onRenameWithHistory != null) && renaming && !editingDetails) {
@@ -888,200 +909,205 @@ internal fun CategoryPickerDialog(
                 }
 
                 // 全字段编辑面板（点底部「编辑详情」展开）
-                if (editingDetails && (onUpdateEntryWithTags != null || onUpdateEntry != null)) {
-                    Spacer(Modifier.height(12.dp))
-                    Text("编辑账目详情", style = MaterialTheme.typography.labelLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !editIncome,
-                            onClick = { editIncome = false },
-                            label = { Text("支出") },
-                        )
-                        FilterChip(
-                            selected = editIncome,
-                            onClick = { editIncome = true },
-                            label = { Text("收入") },
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    val evalPreview = remember(editAmount) {
-                        if (AmountExpression.looksLikeExpression(editAmount)) {
-                            AmountExpression.evalToCents(editAmount, allowZero = false)
-                        } else {
-                            null
-                        }
-                    }
-                    OutlinedTextField(
-                        value = editAmount,
-                        onValueChange = { editAmount = it },
-                        label = { Text("金额（元，支持如 38/2）") },
-                        supportingText = evalPreview?.let { cents ->
-                            { Text("计算结果：¥${yuan(cents)}") }
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = editMerchant,
-                        onValueChange = { editMerchant = it },
-                        label = { Text("商户 / 名称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = editDateTime,
-                        onValueChange = { editDateTime = it },
-                        label = { Text("时间（yyyy-MM-dd HH:mm）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val timeFmt = remember(zone) {
-                            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).apply { timeZone = zone }
-                        }
-                        TextButton(onClick = { editDateTime = timeFmt.format(Date()) }) {
-                            Text("现在", fontSize = 12.sp)
-                        }
-                        TextButton(onClick = {
-                            val cal = Calendar.getInstance(zone).apply { add(Calendar.DAY_OF_MONTH, -1) }
-                            editDateTime = timeFmt.format(cal.time)
-                        }) {
-                            Text("昨天此时", fontSize = 12.sp)
-                        }
-                    }
-                    if (accounts.size > 1) {
-                        Spacer(Modifier.height(4.dp))
-                        Text("归属账户", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            accounts.forEach { acc ->
-                                FilterChip(
-                                    selected = acc.id == editAccountId,
-                                    onClick = { editAccountId = acc.id },
-                                    label = { Text(acc.name) },
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text("分类（当前：$editCategory）", style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        topCategories.forEach { topCat ->
+                AkExpandableVisibility(editingDetails && (onUpdateEntryWithTags != null || onUpdateEntry != null)) {
+                    Column {
+                        Spacer(Modifier.height(12.dp))
+                        Text("编辑账目详情", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
-                                selected = AutoCategory.topLevel(editCategory) == topCat,
-                                onClick = { editCategory = topCat },
-                                label = { Text(topCat) },
+                                selected = !editIncome,
+                                onClick = { editIncome = false },
+                                label = { Text("支出") },
+                            )
+                            FilterChip(
+                                selected = editIncome,
+                                onClick = { editIncome = true },
+                                label = { Text("收入") },
                             )
                         }
-                    }
-                    val editSubs = categoryTree[AutoCategory.topLevel(editCategory)].orEmpty()
-                    if (editSubs.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            editSubs.forEach { sub ->
-                                val full = "${AutoCategory.topLevel(editCategory)}/$sub"
-                                FilterChip(
-                                    selected = editCategory == full,
-                                    onClick = { editCategory = full },
-                                    label = { Text(sub) },
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text("标签（可多选）", style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        allTags.forEach { tag ->
-                            val picked = tag in currentTags
-                            FilterChip(
-                                selected = picked,
-                                onClick = {
-                                    currentTags = if (picked) currentTags - tag else (currentTags + tag).distinct()
-                                },
-                                label = { Text("#$tag", fontSize = 11.sp) },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = editNote,
-                        onValueChange = { editNote = it },
-                        label = { Text("备注") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (canLearnHistory) {
                         Spacer(Modifier.height(6.dp))
-                        FilterChip(
-                            selected = applyToHistory,
-                            onClick = { applyToHistory = !applyToHistory },
-                            label = { Text("同步更新历史同名流水的分类/名称") },
+                        val evalPreview = remember(editAmount) {
+                            if (AmountExpression.looksLikeExpression(editAmount)) {
+                                AmountExpression.evalToCents(editAmount, allowZero = false)
+                            } else {
+                                null
+                            }
+                        }
+                        OutlinedTextField(
+                            value = editAmount,
+                            onValueChange = { editAmount = it },
+                            label = { Text("金额（元，支持如 38/2）") },
+                            supportingText = evalPreview?.let { cents ->
+                                { Text("计算结果：¥${yuan(cents)}") }
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                val parsedEpoch = SchoolTime.parseWallClock(
-                                    if (editDateTime.trim().length == 16) "${editDateTime.trim()}:00" else editDateTime.trim(),
-                                    timeZoneId,
-                                ) ?: entry.epochMillis
-                                if (onUpdateEntryWithTags != null) {
-                                    onUpdateEntryWithTags(
-                                        editAmount,
-                                        editIncome,
-                                        editMerchant,
-                                        editCategory,
-                                        editNote,
-                                        editAccountId,
-                                        parsedEpoch,
-                                        applyToHistory && canLearnHistory,
-                                        currentTags,
-                                    )
-                                } else {
-                                    onUpdateEntry?.invoke(
-                                        editAmount,
-                                        editIncome,
-                                        editMerchant,
-                                        editCategory,
-                                        editNote,
-                                        editAccountId,
-                                        parsedEpoch,
-                                        applyToHistory && canLearnHistory,
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = editMerchant,
+                            onValueChange = { editMerchant = it },
+                            label = { Text("商户 / 名称") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = editDateTime,
+                            onValueChange = { editDateTime = it },
+                            label = { Text("时间（yyyy-MM-dd HH:mm）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val timeFmt = remember(zone) {
+                                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).apply { timeZone = zone }
+                            }
+                            TextButton(onClick = { editDateTime = timeFmt.format(Date()) }) {
+                                Text("现在", style = AkType.metaStrong)
+                            }
+                            TextButton(onClick = {
+                                val cal = Calendar.getInstance(zone).apply { add(Calendar.DAY_OF_MONTH, -1) }
+                                editDateTime = timeFmt.format(cal.time)
+                            }) {
+                                Text("昨天此时", style = AkType.metaStrong)
+                            }
+                        }
+                        if (accounts.size > 1) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("归属账户", style = MaterialTheme.typography.labelMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                accounts.forEach { acc ->
+                                    FilterChip(
+                                        selected = acc.id == editAccountId,
+                                        onClick = { editAccountId = acc.id },
+                                        label = { Text(acc.name) },
                                     )
                                 }
-                                dismissKeyboard()
-                            },
-                            enabled = AmountExpression.evalToCents(editAmount, allowZero = false) != null,
-                        ) { Text("保存修改") }
-                        TextButton(onClick = { editingDetails = false }) { Text("收起") }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("分类（当前：$editCategory）", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            topCategories.forEach { topCat ->
+                                FilterChip(
+                                    selected = AutoCategory.topLevel(editCategory) == topCat,
+                                    onClick = { editCategory = topCat },
+                                    label = { Text(topCat) },
+                                )
+                            }
+                        }
+                        val editSubs = categoryTree[AutoCategory.topLevel(editCategory)].orEmpty()
+                        if (editSubs.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                editSubs.forEach { sub ->
+                                    val full = "${AutoCategory.topLevel(editCategory)}/$sub"
+                                    FilterChip(
+                                        selected = editCategory == full,
+                                        onClick = { editCategory = full },
+                                        label = { Text(sub) },
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("标签（可多选）", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            allTags.forEach { tag ->
+                                val picked = tag in currentTags
+                                FilterChip(
+                                    selected = picked,
+                                    onClick = {
+                                        currentTags = if (picked) currentTags - tag else (currentTags + tag).distinct()
+                                    },
+                                    label = { Text("#$tag", style = AkType.metaStrong) },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = editNote,
+                            onValueChange = { editNote = it },
+                            label = { Text("备注") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (canLearnHistory) {
+                            Spacer(Modifier.height(6.dp))
+                            FilterChip(
+                                selected = applyToHistory,
+                                onClick = { applyToHistory = !applyToHistory },
+                                label = { Text("同步更新历史同名流水的分类/名称") },
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    val parsedEpoch = SchoolTime.parseWallClock(
+                                        if (editDateTime.trim().length == 16) "${editDateTime.trim()}:00" else editDateTime.trim(),
+                                        timeZoneId,
+                                    ) ?: entry.epochMillis
+                                    if (onUpdateEntryWithTags != null) {
+                                        onUpdateEntryWithTags(
+                                            editAmount,
+                                            editIncome,
+                                            editMerchant,
+                                            editCategory,
+                                            editNote,
+                                            editAccountId,
+                                            parsedEpoch,
+                                            applyToHistory && canLearnHistory,
+                                            currentTags,
+                                        )
+                                    } else {
+                                        onUpdateEntry?.invoke(
+                                            editAmount,
+                                            editIncome,
+                                            editMerchant,
+                                            editCategory,
+                                            editNote,
+                                            editAccountId,
+                                            parsedEpoch,
+                                            applyToHistory && canLearnHistory,
+                                        )
+                                    }
+                                    dismissKeyboard()
+                                },
+                                enabled = AmountExpression.evalToCents(editAmount, allowZero = false) != null,
+                            ) { Text("保存修改") }
+                            TextButton(onClick = { editingDetails = false }) { Text("收起") }
+                        }
                     }
+                }
+                if (editingDetails) {
+                    Spacer(Modifier.height(8.dp))
                 } else if (needsReview && onConfirmAmount != null) {
                     // 「待确认」的正确出路就是补全，而不是只能删掉
                     Spacer(Modifier.height(12.dp))
@@ -1146,7 +1172,7 @@ internal fun CategoryPickerDialog(
                                 FilterChip(
                                     selected = category == full,
                                     onClick = { category = if (category == full) AutoCategory.topLevel(category) else full },
-                                    label = { Text(sub, fontSize = 11.sp) },
+                                    label = { Text(sub, style = AkType.metaStrong) },
                                 )
                             }
                         }
@@ -1171,8 +1197,9 @@ internal fun CategoryPickerDialog(
                             verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
                             topCategories.forEach { item ->
-                                AssistChip(
-                                    // 有二级分类的先展开，没有的直接落库
+                                FilterChip(
+                                    selected = AutoCategory.topLevel(entry.category) == item,
+                                leadingIcon = { CategoryIconBadge(item, 22.dp) },
                                     onClick = {
                                         if (categoryTree[item].orEmpty().isEmpty()) {
                                             commitCategoryPick(item)
@@ -1195,7 +1222,7 @@ internal fun CategoryPickerDialog(
                         if (onAddCustomCategory != null) {
                             Spacer(Modifier.height(4.dp))
                             TextButton(onClick = { addingCustomCat = !addingCustomCat }) {
-                                Text(if (addingCustomCat) "收起自定义分类" else "+ 自定义分类", fontSize = 12.sp)
+                                Text(if (addingCustomCat) "收起自定义分类" else "+ 自定义分类", style = AkType.metaStrong)
                             }
                         }
                     } else {
@@ -1231,7 +1258,7 @@ internal fun CategoryPickerDialog(
                             }
                             if (onAddCustomCategory != null) {
                                 TextButton(onClick = { addingCustomCat = !addingCustomCat }) {
-                                    Text("+ 新增子类", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                    Text("+ 新增子类", style = AkType.metaStrong, maxLines = 1, softWrap = false)
                                 }
                             }
                             TextButton(onClick = { pendingTop = null; addingCustomCat = false }) {
@@ -1283,20 +1310,20 @@ internal fun CategoryPickerDialog(
                         FilterChip(
                             selected = applyToHistory,
                             onClick = { applyToHistory = !applyToHistory },
-                            label = { Text("同步归类历史同名（自动记住规则）", fontSize = 11.sp) },
+                            label = { Text("同步归类历史同名（自动记住规则）", style = AkType.metaStrong) },
                         )
                     }
                     // 快捷多标签区：点选即生效，并支持随手新建自定义标签
                     if (onSetTags != null) {
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("标签（可多选）", style = MaterialTheme.typography.labelLarge)
+                            Text("标签（可多选）", style = AkType.control)
                             TextButton(onClick = { addingTag = !addingTag }) {
-                                Text(if (addingTag) "收起" else "+ 新标签", fontSize = 12.sp)
+                                Text(if (addingTag) "收起" else "+ 新标签", style = AkType.metaStrong)
                             }
                         }
                         Row(
@@ -1314,7 +1341,7 @@ internal fun CategoryPickerDialog(
                                         currentTags = next
                                         onSetTags(next)
                                     },
-                                    label = { Text("#$tag", fontSize = 11.sp) },
+                                    label = { Text("#$tag", style = AkType.metaStrong) },
                                 )
                             }
                         }
@@ -1352,53 +1379,28 @@ internal fun CategoryPickerDialog(
                     }
                 }
 
-                if (onMarkTransfer != null) {
-                    Spacer(Modifier.height(10.dp))
-                    val markInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .background(Ak.PanelHigh)
-                            .clickable(
-                                interactionSource = markInteraction,
-                                indication = null,
-                                onClick = onMarkTransfer,
-                            )
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            "标记为内部转账 · 不计入收支",
-                            color = Ak.accent,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-
-                if (onUnpair != null) {
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = onUnpair) {
-                        Text(if (entry.transferGroupId?.startsWith("transfer-") == true) "解除转账配对" else "取消内部转账标记")
-                    }
+        }
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onDismiss) { Text("取消", color = Ak.TextDim) }
+            if ((onUpdateEntryWithTags != null || onUpdateEntry != null) && !editingDetails && !needsReview) {
+                TextButton(onClick = { editingDetails = true; renaming = false }) { Text("编辑详情", color = Ak.accentText) }
+            }
+            if ((onRename != null || onRenameWithHistory != null) && !renaming && !editingDetails) {
+                TextButton(onClick = { renaming = true }) { Text("改名称", color = Ak.accentText) }
+            }
+            if (onMarkTransfer != null) {
+                TextButton(onClick = onMarkTransfer) { Text("标记为内部转账 · 不计入收支", color = Ak.accentText) }
+            }
+            if (onUnpair != null) {
+                TextButton(onClick = onUnpair) {
+                    Text(if (entry.transferGroupId?.startsWith("transfer-") == true) "解除转账配对" else "取消内部转账标记",
+                        color = Ak.accentText)
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-        // 「编辑详情」「改名称」和「删除」并列放在下面
-        dismissButton = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete) { Text("删除", color = Ak.Expense) }
-                }
-                if ((onUpdateEntryWithTags != null || onUpdateEntry != null) && !editingDetails && !needsReview) {
-                    TextButton(onClick = {
-                        editingDetails = true
-                        renaming = false
-                    }) { Text("编辑详情") }
-                } else if ((onRename != null || onRenameWithHistory != null) && !renaming && !editingDetails) {
-                    TextButton(onClick = { renaming = true }) { Text("改名称") }
-                }
-            }
-        },
-    )
+            if (onDelete != null) TextButton(onClick = onDelete) { Text("删除", color = Ak.Expense) }
+        }
+    }
 }
 
 /**

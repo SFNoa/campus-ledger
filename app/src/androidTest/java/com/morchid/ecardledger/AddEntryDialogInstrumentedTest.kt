@@ -1,5 +1,6 @@
 package com.morchid.ecardledger
 
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -17,12 +18,7 @@ import org.junit.runner.RunWith
 /**
  * 「手动记一笔」对话框的 **instrumented 测试**（跑在真机或模拟器上的真实 Android 运行时）。
  *
- * 为什么这些用例不在 test/（JVM + Robolectric）里：
- * 「含输入框的对话框」在 Robolectric 下 Compose 永远达不到 idle
- * （AppNotIdleException: Compose did not get idle，见 robolectric#7055），
- * 同一个输入框放在对话框外面却完全正常 —— 属于测试环境限制，不是 App 缺陷。
- * 所以这块只能放到 androidTest 里跑：
- *
+ * 数字键、模式与连记另有离线覆盖。这里重点检查文本输入和键盘切换。
  *   gradle connectedDebugAndroidTest
  */
 @RunWith(AndroidJUnit4::class)
@@ -36,16 +32,8 @@ class AddEntryDialogInstrumentedTest {
         compose.setContent {
             EcardLedgerTheme { AddEntryDialog(onDismiss = {}, onConfirm = { _, _, _, _, _, _ -> }) }
         }
-        compose.onNodeWithText("手动记一笔").assertExists()
-        compose.onNodeWithText("支出").assertExists()
-        compose.onNodeWithText("收入").assertExists()
-        compose.onNodeWithText("金额（元）").assertExists()
-        compose.onNodeWithText("商户 / 说明").assertExists()
-        compose.onNodeWithText("分类").assertExists()
-        compose.onNodeWithText("备注（可选）").assertExists()
-        // 保存/取消在内容底部，小屏上需要先滚动过去
-        compose.onNodeWithText("保存").performScrollTo().assertExists()
-        compose.onNodeWithText("取消").performScrollTo().assertExists()
+        listOf("支出", "收入", "商户", "备注", "保存", "清空", "⌫").forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithContentDescription("取消").assertExists()
     }
 
     @Test
@@ -62,16 +50,17 @@ class AddEntryDialogInstrumentedTest {
             }
         }
 
-        val fields = compose.onAllNodes(hasSetTextAction())
-        fields[0].performTextInput("12.5")
-        fields[1].performTextInput("打印店")
-        fields[2].performTextInput("打印资料")
-
-        compose.onNodeWithText("学习").performClick()
-        compose.onNodeWithText("保存").performScrollTo().performClick()
+        listOf("1", "2", ".", "5").forEach { compose.onNodeWithText(it).performClick() }
+        compose.onNodeWithText("学习").performScrollTo().performClick()
+        compose.onNodeWithText("商户").performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("打印店")
+        compose.onNodeWithText("备注").performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("打印资料")
+        compose.onNodeWithText("切回数字键盘").performClick()
+        compose.onNodeWithText("保存").performClick()
 
         assertEquals(
-            listOf("12.5", false, "打印店", "学习", "打印资料"),
+            listOf("12.5", false, "打印店", "学习", "打印资料", null),
             captured,
         )
     }
@@ -90,7 +79,9 @@ class AddEntryDialogInstrumentedTest {
             }
         }
         compose.onNodeWithText("收入").performClick()
-        compose.onNodeWithText("保存").performScrollTo().performClick()
+        compose.onNodeWithText("工资兼职").performScrollTo().performClick()
+        compose.onNodeWithText("8").performClick()
+        compose.onNodeWithText("保存").performClick()
         assertEquals(true, captured?.get(1))
     }
 
@@ -106,7 +97,7 @@ class AddEntryDialogInstrumentedTest {
                 )
             }
         }
-        compose.onNodeWithText("取消").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("取消").performClick()
         assertEquals(true, dismissed)
         assertEquals(false, confirmed)
     }

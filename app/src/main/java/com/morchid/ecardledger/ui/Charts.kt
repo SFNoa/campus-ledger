@@ -1,5 +1,17 @@
 package com.morchid.ecardledger.ui
 
+import androidx.compose.runtime.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.Dp
+import android.graphics.Paint
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -62,7 +74,7 @@ internal fun niceAxisMax(rawMax: Float): Float {
 /** 紧凑金额格式化：用于图表坐标轴与柱顶数字，避免重叠溢出 */
 internal fun formatCompactYuan(yuan: Float): String {
     if (!yuan.isFinite()) return "0"
-    val sign = if (yuan < -0.004f) "-" else ""
+    val sign = if (yuan < -0.004f) AK_MINUS else ""
     val v = abs(yuan)
     val body = when {
         v < 0.005f -> "0"
@@ -82,6 +94,46 @@ internal fun formatAxisTick(yuan: Float): String = "¥" + formatCompactYuan(yuan
 
 /** 收支对比双柱图（带 Y 轴刻度、柱顶数值、点选高亮） */
 @Composable
+private fun tickInset(min: Float, range: Float, label: (Float) -> String = ::formatAxisTick) = with(LocalDensity.current) {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = AkType.micro.fontSize.toPx() }
+    val width = listOf(min, min + range / 2, min + range)
+        .maxOf { paint.measureText(label(it)) }
+    width.toDp() + 8.dp
+}
+
+private fun labelCenter(x: Float, width: Float, left: Float, right: Float): Float? {
+    if (width > right - left) return null
+    return x.coerceIn(left + width / 2, right - width / 2)
+}
+
+// Reserve the selected tick and endpoints first. Other ticks use the remaining space.
+private fun DrawScope.drawDates(
+    paint: Paint, count: Int, selected: Int?, left: Float, right: Float,
+    center: (Int) -> Float, label: (Int) -> String,
+) {
+    val occupied = mutableListOf<ClosedFloatingPointRange<Float>>()
+    val gap = 6.dp.toPx()
+    val priority = buildSet {
+        if (selected != null && selected in 0 until count) add(selected)
+        add(0)
+        add(count - 1)
+        val intervals = minOf(5, count - 1)
+        for (i in 1 until intervals) add((count - 1) * i / intervals)
+    }
+    for (index in priority) {
+        paint.isFakeBoldText = selected == index
+        val text = label(index)
+        val width = paint.measureText(text)
+        val x = labelCenter(center(index), width, left, right) ?: continue
+        val start = x - width / 2
+        val end = start + width
+        if (occupied.any { start < it.endInclusive + gap && end + gap > it.start }) continue
+        occupied.add(start..end)
+        drawContext.canvas.nativeCanvas.drawText(text, x, size.height - paint.descent() - 2.dp.toPx(), paint)
+    }
+}
+
+@Composable
 fun DualBarChart(
     data: List<DualBarDatum>,
     modifier: Modifier = Modifier,
@@ -99,57 +151,49 @@ fun DualBarChart(
     val gridColor = Ak.Line
     val axisTextColor = Ak.TextDim.toArgb()
     val highlightBg = Ak.accent.copy(alpha = 0.11f)
+    val calloutBg = Ak.PanelSolid.copy(alpha = 0.94f)
     val incomeTextColor = incomeColor.toArgb()
     val expenseTextColor = expenseColor.toArgb()
 
-    val leftPadDp = 42.dp
+    val leftPadDp = tickInset(0f, axisMax)
     val rightPadDp = 6.dp
-    val tapModifier = if (onSelect != null) {
-        modifier.pointerInput(data.size, onSelect) {
-            detectTapGestures { offset ->
-                val lp = leftPadDp.toPx()
-                val rp = rightPadDp.toPx()
-                val pw = (size.width - lp - rp).coerceAtLeast(1f)
-                val rel = ((offset.x - lp) / pw).coerceIn(0f, 0.9999f)
-                val idx = (rel * data.size).toInt().coerceIn(0, data.lastIndex)
-                onSelect(idx)
-            }
-        }
-    } else {
-        modifier
-    }
+    val growth = chartGrowth(data)
+    val tapModifier = modifier.chartInput(data.size, leftPadDp, rightPadDp, false, onSelect)
 
     Canvas(tapModifier) {
         val leftPad = leftPadDp.toPx()
         val rightPad = rightPadDp.toPx()
-        val topPad = 18.dp.toPx()
-        val bottomPad = 20.dp.toPx()
+        val metrics = Paint().apply { textSize = AkType.micro.fontSize.toPx() }.fontMetrics
+        val lineHeight = metrics.descent - metrics.ascent
+        val topPad = lineHeight + 9.dp.toPx()
+        val bottomPad = lineHeight * 1.5f + 6.dp.toPx()
         val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
         val baseY = topPad + plotH
 
         val axisPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 9.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.RIGHT
         }
         val xPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 9.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.CENTER
         }
         val valPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 8.5.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             textAlign = android.graphics.Paint.Align.CENTER
             isFakeBoldText = true
         }
 
         // Y 轴 3 条参考线与刻度（0 / 中值 / 顶值）
         val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-        listOf(0f, 0.5f, 1f).forEach { frac ->
+        val ticks = if (plotH >= 2.4f * lineHeight) listOf(0f, 0.5f, 1f) else listOf(0f, 1f)
+        ticks.forEach { frac ->
             val y = baseY - plotH * frac
             drawLine(
                 color = gridColor,
@@ -161,7 +205,7 @@ fun DualBarChart(
             drawContext.canvas.nativeCanvas.drawText(
                 formatAxisTick(axisMax * frac),
                 leftPad - 5.dp.toPx(),
-                y + 3.dp.toPx(),
+                y - (metrics.ascent + metrics.descent) / 2,
                 axisPaint,
             )
         }
@@ -179,6 +223,7 @@ fun DualBarChart(
             val isSelected = selectedIndex == index
 
             if (isSelected) {
+                guide(slotLeft + slot / 2, topPad, baseY)
                 drawRect(
                     color = highlightBg,
                     topLeft = Offset(slotLeft + 1f, topPad),
@@ -188,61 +233,71 @@ fun DualBarChart(
 
             val alpha = if (selectedIndex == null || isSelected) 1f else 0.48f
             val incH = if (datum.income > 0f) {
-                (plotH * (datum.income / axisMax)).coerceAtLeast(2.5f)
+                (plotH * (datum.income / axisMax)).coerceAtLeast(2.5f) * growth
             } else {
                 0f
             }
             val expH = if (datum.expense > 0f) {
-                (plotH * (datum.expense / axisMax)).coerceAtLeast(2.5f)
+                (plotH * (datum.expense / axisMax)).coerceAtLeast(2.5f) * growth
             } else {
                 0f
             }
 
             if (incH > 0f) {
-                drawRect(
+                roundedBar(
                     color = incomeColor.copy(alpha = alpha),
                     topLeft = Offset(groupLeft, baseY - incH),
                     size = Size(barWidth, incH),
                 )
             }
             if (expH > 0f) {
-                drawRect(
+                roundedBar(
                     color = expenseColor.copy(alpha = alpha),
                     topLeft = Offset(groupLeft + barWidth + gap, baseY - expH),
                     size = Size(barWidth, expH),
                 )
             }
 
-            // 柱顶数字：6 个月全部直显；12 个月显示选中（或最高）那一组，避免横向挤压重叠
-            val drawVals = showAllValues || isSelected || (selectedIndex == null && index == fallbackHighlight)
-            if (drawVals) {
-                val minX = leftPad + 10.dp.toPx()
-                val maxX = size.width - rightPad - 10.dp.toPx()
-                if (datum.income > 0f) {
-                    valPaint.color = incomeTextColor
-                    val cx = (groupLeft + barWidth / 2f).coerceIn(minX, maxX)
-                    val cy = (baseY - incH - 3.dp.toPx()).coerceAtLeast(10.dp.toPx())
-                    drawContext.canvas.nativeCanvas.drawText(formatCompactYuan(datum.income), cx, cy, valPaint)
+            // Exact amounts remain in the selected-period summary and expandable table.
+            if (showAllValues || isSelected || (selectedIndex == null && index == fallbackHighlight)) {
+                val bothNonZero = datum.income > 0f && datum.expense > 0f
+                val maxLabelW = if (bothNonZero) barWidth + gap else slot * 0.94f
+                fun drawAmount(value: Float, x: Float, height: Float, ink: Int, pillColor: Color) {
+                    if (value <= 0f) return
+                    val text = formatCompactYuan(value)
+                    val tw = valPaint.measureText(text)
+                    if (!isSelected && tw + 2.dp.toPx() > maxLabelW) return
+                    val cx = labelCenter(x, tw, leftPad, size.width - rightPad) ?: return
+                    val textY = (baseY - height - valPaint.descent() - 4.dp.toPx())
+                        .coerceAtLeast(-valPaint.ascent() + 1.dp.toPx())
+                    if (isSelected) {
+                        val hPad = 4.dp.toPx()
+                        val vPad = 1.5.dp.toPx()
+                        val pillTop = textY + valPaint.ascent() - vPad
+                        val pillH = (valPaint.descent() - valPaint.ascent()) + vPad * 2
+                        drawRoundRect(
+                            color = calloutBg,
+                            topLeft = Offset(cx - tw / 2f - hPad, pillTop),
+                            size = Size(tw + hPad * 2f, pillH),
+                            cornerRadius = CornerRadius(4.dp.toPx()),
+                        )
+                        drawRoundRect(
+                            color = pillColor.copy(alpha = 0.35f),
+                            topLeft = Offset(cx - tw / 2f - hPad, pillTop),
+                            size = Size(tw + hPad * 2f, pillH),
+                            cornerRadius = CornerRadius(4.dp.toPx()),
+                            style = Stroke(width = 0.75.dp.toPx()),
+                        )
+                    }
+                    valPaint.color = ink
+                    drawContext.canvas.nativeCanvas.drawText(text, cx, textY, valPaint)
                 }
-                if (datum.expense > 0f) {
-                    valPaint.color = expenseTextColor
-                    val cx = (groupLeft + barWidth + gap + barWidth / 2f).coerceIn(minX, maxX)
-                    val cy = (baseY - expH - 3.dp.toPx()).coerceAtLeast(10.dp.toPx())
-                    drawContext.canvas.nativeCanvas.drawText(formatCompactYuan(datum.expense), cx, cy, valPaint)
-                }
-            }
-
-            val step = if (data.size > 8) 2 else 1
-            if (index % step == 0 || index == data.lastIndex || isSelected) {
-                xPaint.isFakeBoldText = isSelected
-                drawContext.canvas.nativeCanvas.drawText(
-                    datum.label,
-                    slotLeft + slot / 2f,
-                    size.height - 4.dp.toPx(),
-                    xPaint,
-                )
+                drawAmount(datum.income, groupLeft + barWidth / 2, incH, incomeTextColor, incomeColor)
+                drawAmount(datum.expense, groupLeft + barWidth * 1.5f + gap, expH, expenseTextColor, expenseColor)
             }
         }
+        drawDates(xPaint, data.size, selectedIndex, leftPad, size.width - rightPad,
+            { leftPad + (it + 0.5f) * slot }, { data[it].label })
     }
 }
 
@@ -266,54 +321,45 @@ fun BarChart(
     val strongTextColor = Ak.Text.toArgb()
     val highlightBg = barColor.copy(alpha = 0.14f)
 
-    val leftPadDp = 42.dp
+    val leftPadDp = tickInset(0f, axisMax)
     val rightPadDp = 6.dp
-    val tapModifier = if (onSelect != null) {
-        modifier.pointerInput(data.size, onSelect) {
-            detectTapGestures { offset ->
-                val lp = leftPadDp.toPx()
-                val rp = rightPadDp.toPx()
-                val pw = (size.width - lp - rp).coerceAtLeast(1f)
-                val rel = ((offset.x - lp) / pw).coerceIn(0f, 0.9999f)
-                val idx = (rel * data.size).toInt().coerceIn(0, data.lastIndex)
-                onSelect(idx)
-            }
-        }
-    } else {
-        modifier
-    }
+    val growth = chartGrowth(data)
+    val tapModifier = modifier.chartInput(data.size, leftPadDp, rightPadDp, false, onSelect)
 
     Canvas(tapModifier) {
         val leftPad = leftPadDp.toPx()
         val rightPad = rightPadDp.toPx()
-        val topPad = 18.dp.toPx()
-        val bottomPad = 20.dp.toPx()
+        val metrics = Paint().apply { textSize = AkType.micro.fontSize.toPx() }.fontMetrics
+        val lineHeight = metrics.descent - metrics.ascent
+        val topPad = lineHeight + 9.dp.toPx()
+        val bottomPad = lineHeight * 1.5f + 6.dp.toPx()
         val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
         val baseY = topPad + plotH
 
         val axisPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 9.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.RIGHT
         }
         val xPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 9.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.CENTER
         }
         val valPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 8.5.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             color = strongTextColor
             textAlign = android.graphics.Paint.Align.CENTER
             isFakeBoldText = true
         }
 
         val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-        listOf(0f, 0.5f, 1f).forEach { frac ->
+        val ticks = if (plotH >= 2.4f * lineHeight) listOf(0f, 0.5f, 1f) else listOf(0f, 1f)
+        ticks.forEach { frac ->
             val y = baseY - plotH * frac
             drawLine(
                 color = gridColor,
@@ -325,7 +371,7 @@ fun BarChart(
             drawContext.canvas.nativeCanvas.drawText(
                 formatAxisTick(axisMax * frac),
                 leftPad - 5.dp.toPx(),
-                y + 3.dp.toPx(),
+                y - (metrics.ascent + metrics.descent) / 2,
                 axisPaint,
             )
         }
@@ -333,7 +379,9 @@ fun BarChart(
         val slot = plotW / data.size
         val barWidth = (slot * 0.64f).coerceAtLeast(2.5f)
         val peakIndex = data.indices.maxByOrNull { data[it].value }?.takeIf { data[it].value > 0f }
-        val showAllValues = data.size <= 12
+        val showAllValues = data.size <= 12 && data.all {
+            valPaint.measureText(formatCompactYuan(it.value)) + 4.dp.toPx() <= slot
+        }
 
         data.forEachIndexed { index, datum ->
             val slotLeft = leftPad + index * slot
@@ -341,6 +389,7 @@ fun BarChart(
             val isSelected = selectedIndex == index
 
             if (isSelected) {
+                guide(slotLeft + slot / 2, topPad, baseY)
                 drawRect(
                     color = highlightBg,
                     topLeft = Offset(slotLeft, topPad),
@@ -349,10 +398,10 @@ fun BarChart(
             }
 
             val ratio = (datum.value / axisMax).coerceIn(0f, 1f)
-            val barHeight = if (datum.value > 0f) (plotH * ratio).coerceAtLeast(2.5f) else 0f
+            val barHeight = if (datum.value > 0f) (plotH * ratio).coerceAtLeast(2.5f) * growth else 0f
             val alpha = if (selectedIndex == null || isSelected) 1f else 0.42f
             if (barHeight > 0f) {
-                drawRect(
+                roundedBar(
                     color = barColor.copy(alpha = alpha),
                     topLeft = Offset(left, baseY - barHeight),
                     size = Size(barWidth, barHeight),
@@ -366,32 +415,15 @@ fun BarChart(
                 else -> false
             }
             if (shouldLabel) {
-                val minX = leftPad + 14.dp.toPx()
-                val maxX = size.width - rightPad - 14.dp.toPx()
-                val cx = (left + barWidth / 2f).coerceIn(minX, maxX)
-                val cy = (baseY - barHeight - 4.dp.toPx()).coerceAtLeast(10.dp.toPx())
+                val text = formatCompactYuan(datum.value)
+                val cx = labelCenter(left + barWidth / 2, valPaint.measureText(text), leftPad, size.width - rightPad)
+                val cy = baseY - barHeight - valPaint.descent() - 3.dp.toPx()
                 valPaint.color = if (isSelected || index == peakIndex) strongTextColor else axisTextColor
-                valPaint.isFakeBoldText = isSelected || index == peakIndex
-                drawContext.canvas.nativeCanvas.drawText(
-                    formatCompactYuan(datum.value),
-                    cx,
-                    cy,
-                    valPaint,
-                )
-            }
-
-            val step = ((data.size + 5) / 6).coerceAtLeast(1)
-            if (index % step == 0 || index == data.lastIndex) {
-                xPaint.isFakeBoldText = isSelected
-                xPaint.color = if (isSelected) strongTextColor else axisTextColor
-                drawContext.canvas.nativeCanvas.drawText(
-                    datum.label,
-                    left + barWidth / 2f,
-                    size.height - 4.dp.toPx(),
-                    xPaint,
-                )
+                if (cx != null) drawContext.canvas.nativeCanvas.drawText(text, cx, cy, valPaint)
             }
         }
+        drawDates(xPaint, data.size, selectedIndex, leftPad, size.width - rightPad,
+            { leftPad + (it + 0.5f) * slot }, { data[it].label })
     }
 }
 
@@ -400,33 +432,43 @@ fun BarChart(
 fun DonutChart(
     slices: List<Slice>,
     modifier: Modifier = Modifier,
+    selectedIndex: Int? = null,
+    onSelect: ((Int) -> Unit)? = null,
 ) {
     val total = slices.sumOf { it.value.toDouble() }.toFloat()
     if (slices.isEmpty() || total <= 0f) {
         EmptyChartHint(modifier)
         return
     }
-    Canvas(modifier) {
-        val strokeWidth = 26.dp.toPx()
-        val inset = strokeWidth / 2f + 2.dp.toPx()
-        val diameter = minOf(size.width, size.height) - inset * 2
-        val topLeft = Offset(
-            (size.width - diameter) / 2f,
-            (size.height - diameter) / 2f,
-        )
-        var startAngle = -90f
-        for (slice in slices) {
-            val sweep = 360f * (slice.value / total)
-            drawArc(
-                color = slice.color,
-                startAngle = startAngle,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = topLeft,
-                size = Size(diameter, diameter),
-                style = Stroke(width = strokeWidth),
-            )
-            startAngle += sweep
+    val growth = chartGrowth(slices)
+    val select by rememberUpdatedState(onSelect)
+    Canvas(modifier.pointerInput(slices) {
+        detectTapGestures { pos ->
+            val delta = pos - Offset(size.width / 2f, size.height / 2f)
+            val radius = minOf(size.width, size.height) / 2f
+            if (delta.getDistance() !in (radius - 30.dp.toPx())..radius) return@detectTapGestures
+            val degrees = (Math.toDegrees(kotlin.math.atan2(delta.y, delta.x).toDouble()) + 450.0) % 360.0
+            var end = 0.0
+            slices.forEachIndexed { index, slice ->
+                end += 360.0 * slice.value / total
+                if (degrees < end) {
+                    select?.invoke(index)
+                    return@detectTapGestures
+                }
+            }
+        }
+    }) {
+        val stroke = 22.dp.toPx()
+        var start = -90f
+        slices.forEachIndexed { index, slice ->
+            val sweep = 360f * slice.value / total
+            val gap = if (slices.size == 1) 0f else minOf(2f, sweep * 0.2f)
+            val radius = size.minDimension / 2 - stroke / 2 - if (selectedIndex == index) 0f else 4.dp.toPx()
+            val shown = (360f * growth - (start + 90f)).coerceIn(0f, sweep)
+            if (shown > gap) drawArc(slice.color, start + gap / 2, shown - gap, false,
+                topLeft = center - Offset(radius, radius), size = Size(radius * 2, radius * 2),
+                style = Stroke(width = stroke))
+            start += sweep
         }
     }
 }
@@ -464,47 +506,39 @@ fun BalanceLineChart(
     val guideColor = lineColor.copy(alpha = 0.55f)
     val dotCenterColor = Ak.PanelSolid
 
-    val leftPadDp = 48.dp
+    fun lineTick(value: Float) = if (yRange < kotlin.math.abs(value) * .2f)
+        "¥" + String.format(java.util.Locale.CHINA, "%.2f", value) else formatAxisTick(value)
+    val leftPadDp = tickInset(yMin, yRange, ::lineTick)
     val rightPadDp = 12.dp
-    val tapModifier = if (onSelect != null) {
-        modifier.pointerInput(points.size, onSelect) {
-            detectTapGestures { offset ->
-                val lp = leftPadDp.toPx()
-                val rp = rightPadDp.toPx()
-                val pw = (size.width - lp - rp).coerceAtLeast(1f)
-                val rel = ((offset.x - lp) / pw).coerceIn(0f, 1f)
-                val idx = (rel * (points.size - 1)).roundToInt().coerceIn(0, points.lastIndex)
-                onSelect(idx)
-            }
-        }
-    } else {
-        modifier
-    }
+    val growth = chartGrowth(points)
+    val tapModifier = modifier.chartInput(points.size, leftPadDp, rightPadDp, true, onSelect)
 
     Canvas(tapModifier) {
         val leftPad = leftPadDp.toPx()
         val rightPad = rightPadDp.toPx()
-        val topPad = 20.dp.toPx()
-        val bottomPad = 22.dp.toPx()
+        val metrics = Paint().apply { textSize = AkType.micro.fontSize.toPx() }.fontMetrics
+        val lineHeight = metrics.descent - metrics.ascent
+        val topPad = lineHeight + 9.dp.toPx()
+        val bottomPad = lineHeight * 1.5f + 6.dp.toPx()
         val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
         val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
         val baseY = topPad + plotH
 
         val axisPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 9.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.RIGHT
         }
         val xPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 9.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.CENTER
         }
         val tagPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 9.dp.toPx()
+            textSize = AkType.micro.fontSize.toPx()
             color = strongTextColor
             textAlign = android.graphics.Paint.Align.CENTER
             isFakeBoldText = true
@@ -512,7 +546,8 @@ fun BalanceLineChart(
 
         // Y 轴 3 条参考线与刻度
         val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-        listOf(0f, 0.5f, 1f).forEach { frac ->
+        val ticks = if (plotH >= 2.4f * lineHeight) listOf(0f, 0.5f, 1f) else listOf(0f, 1f)
+        ticks.forEach { frac ->
             val y = baseY - plotH * frac
             drawLine(
                 color = gridColor,
@@ -523,9 +558,9 @@ fun BalanceLineChart(
             )
             val tickVal = yMin + yRange * frac
             drawContext.canvas.nativeCanvas.drawText(
-                formatAxisTick(tickVal),
+                lineTick(tickVal),
                 leftPad - 5.dp.toPx(),
-                y + 3.dp.toPx(),
+                y - (metrics.ascent + metrics.descent) / 2,
                 axisPaint,
             )
         }
@@ -536,14 +571,14 @@ fun BalanceLineChart(
             Offset(x, y)
         }
 
-        // 折线下方浅色面积填充
+        clipRect(right = leftPad + (plotW + rightPad) * growth) {
         val areaPath = Path().apply {
             moveTo(coords.first().x, baseY)
             coords.forEach { lineTo(it.x, it.y) }
             lineTo(coords.last().x, baseY)
             close()
         }
-        drawPath(areaPath, color = fillColor)
+        drawPath(areaPath, brush = Brush.verticalGradient(listOf(fillColor, Color.Transparent), topPad, baseY))
 
         // 主折线
         val linePath = Path().apply {
@@ -577,37 +612,44 @@ fun BalanceLineChart(
         drawCircle(color = lineColor, radius = 4.dp.toPx(), center = selCoord)
         drawCircle(color = dotCenterColor, radius = 1.8.dp.toPx(), center = selCoord)
 
-        val minLabelX = leftPad + 20.dp.toPx()
-        val maxLabelX = size.width - rightPad - 20.dp.toPx()
-        val tagX = selCoord.x.coerceIn(minLabelX, maxLabelX)
-        val tagY = (selCoord.y - 8.dp.toPx()).coerceAtLeast(11.dp.toPx())
-        drawContext.canvas.nativeCanvas.drawText(
-            formatAxisTick(selPt.value),
-            tagX,
-            tagY,
-            tagPaint,
-        )
-
-        // X 轴日期标签（最多 5 个均匀采样，保证首尾必显且不超出左右边界）
-        val labelIndices = buildSet {
-            add(0)
-            add(points.lastIndex)
-            val slots = minOf(4, points.size - 1)
-            if (slots >= 2) {
-                for (i in 1 until slots) {
-                    add((points.lastIndex * i) / slots)
-                }
+        val tag = lineTick(selPt.value)
+        val tagW = tagPaint.measureText(tag)
+        val tagH = tagPaint.descent() - tagPaint.ascent()
+        val hPad = 5.dp.toPx()
+        val vPad = 2.dp.toPx()
+        val pillW = tagW + hPad * 2f
+        val pillH = tagH + vPad * 2f
+        val pillCenterX = labelCenter(selCoord.x, pillW, leftPad, size.width - rightPad)
+        if (pillCenterX != null) {
+            val aboveTop = selCoord.y - 9.dp.toPx() - pillH
+            val belowTop = selCoord.y + 9.dp.toPx()
+            val pillTop = if (aboveTop >= 1.dp.toPx()) {
+                aboveTop
+            } else if (belowTop + pillH <= baseY - 2.dp.toPx()) {
+                belowTop
+            } else {
+                1.dp.toPx()
             }
-        }.sorted()
-        labelIndices.forEach { idx ->
-            val lx = coords[idx].x.coerceIn(leftPad + 14.dp.toPx(), size.width - rightPad - 14.dp.toPx())
-            drawContext.canvas.nativeCanvas.drawText(
-                points[idx].label,
-                lx,
-                size.height - 4.dp.toPx(),
-                xPaint,
+            val pillLeft = pillCenterX - pillW / 2f
+            drawRoundRect(
+                color = dotCenterColor.copy(alpha = 0.94f),
+                topLeft = Offset(pillLeft, pillTop),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(6.dp.toPx()),
             )
+            drawRoundRect(
+                color = lineColor.copy(alpha = 0.42f),
+                topLeft = Offset(pillLeft, pillTop),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(6.dp.toPx()),
+                style = Stroke(width = 0.75.dp.toPx()),
+            )
+            val textBaseline = pillTop + vPad - tagPaint.ascent()
+            drawContext.canvas.nativeCanvas.drawText(tag, pillCenterX, textBaseline, tagPaint)
         }
+        }
+        drawDates(xPaint, points.size, selectedIndex, leftPad, size.width - rightPad,
+            { coords[it].x }, { points[it].label })
     }
 }
 
@@ -633,5 +675,62 @@ private fun EmptyChartHint(modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun chartGrowth(values: Any): Float {
+    val reduced = rememberReducedMotion()
+    val progress = remember(values, reduced) { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(progress) {
+        if (!reduced) progress.animateTo(1f, MotionTokens.SpatialGentle)
+    }
+    return progress.value.coerceIn(0f, 1f)
+}
+
+private fun DrawScope.guide(x: Float, top: Float, bottom: Float) {
+    drawLine(Ak.TextDim, Offset(x, top), Offset(x, bottom), 1.dp.toPx(),
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
+}
+
+private fun DrawScope.roundedBar(color: Color, topLeft: Offset, size: Size) {
+    val radius = minOf(4.dp.toPx(), size.width / 2, size.height)
+    clipRect(bottom = topLeft.y + size.height) {
+        drawRoundRect(color, topLeft, Size(size.width, size.height + radius), CornerRadius(radius))
+    }
+}
+
+@Composable
+private fun Modifier.chartInput(count: Int, left: Dp, right: Dp, line: Boolean, onSelect: ((Int) -> Unit)?): Modifier {
+    if (onSelect == null) return this
+    val feedback = LocalHapticFeedback.current
+    val select by rememberUpdatedState(onSelect)
+    fun index(x: Float, width: Int, start: Float, end: Float): Int {
+        val fraction = ((x - start) / (width - start - end).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        return if (line) (fraction * (count - 1)).roundToInt() else (fraction * count).toInt().coerceAtMost(count - 1)
+    }
+    return pointerInput(count, left, right) {
+        detectTapGestures { select(index(it.x, size.width, left.toPx(), right.toPx())) }
+    }.pointerInput(count, left, right) {
+        var last = -1
+        fun scrub(position: Offset) {
+            val next = index(position.x, size.width, left.toPx(), right.toPx())
+            if (last != next) {
+                last = next
+                select(next)
+                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+        // 长按触发后才接管横向拖拽擦洗，普通左右滑动 100% 让位给 HorizontalPager 切页
+        detectDragGesturesAfterLongPress(
+            onDragStart = {
+                last = -1
+                feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                scrub(it)
+            },
+        ) { change, _ ->
+            change.consume()
+            scrub(change.position)
+        }
     }
 }

@@ -1,5 +1,7 @@
 package com.morchid.ecardledger.ui
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Icon
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -8,29 +10,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -46,6 +32,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -62,7 +49,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.morchid.ecardledger.data.AccountIds
 import com.morchid.ecardledger.data.AccountType
 import com.morchid.ecardledger.data.AutoCategory
@@ -270,8 +256,8 @@ fun ProfileScreen(
         ?: AkBase.FROST.label
     val themeSummary = "$activeAccentLabel · $activeBaseLabel"
     val budgetSummary = when {
-        state.monthBudget.hasBudget -> "月度 ¥${yuan(state.monthBudget.budgetCents)}"
-        state.today.hasBudget -> "每日 ¥${yuan(state.today.budgetCents)}"
+        state.monthBudget.hasBudget -> "月度 ${formatCurrencyUnsigned(state.monthBudget.budgetCents)}"
+        state.today.hasBudget -> "每日 ${formatCurrencyUnsigned(state.today.budgetCents)}"
         else -> "自由支出"
     }
     val tagsCatsSummary = "${state.customCategories.size} 分类 · ${state.userTags.size} 标签"
@@ -287,106 +273,103 @@ fun ProfileScreen(
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
-                .fillMaxSize()
+            .fillMaxSize().statusBarsPadding()
                 .verticalScroll(scrollState),
         ) {
-            HeroBanner(refs = state.heroImages, height = 112.dp)
 
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                // ---------------------------------------------- 1. 顶部极简名片（含快捷锁定）
-                AkPanel(accent = Ak.accent) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                // ---------------------------------------------- 1. 顶部极简名片（无框直铺画布，含快捷锁定）
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AkLayout.pagePadding, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val avatarInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier.clickable(
+                            interactionSource = avatarInteraction,
+                            indication = null,
+                        ) { avatarPicker.launch(arrayOf("image/*")) },
                     ) {
-                        val avatarInteraction = remember { MutableInteractionSource() }
-                        Box(
-                            Modifier.clickable(
-                                interactionSource = avatarInteraction,
+                        AvatarView(ref = state.avatarRef, size = 54.dp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            state.localUsername.ifBlank { "本机账号" },
+                            color = Ak.Text,
+                            style = AkType.sectionTitle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(AkSpace.xs))
+                        Text(
+                            "纯本地离线账号",
+                            color = Ak.TextFaint,
+                            style = AkType.meta,
+                        )
+                        Spacer(Modifier.height(AkSpace.xs))
+                        val changeInteraction = remember { MutableInteractionSource() }
+                        Text(
+                            if (state.avatarRef.isBlank()) "+ 上传头像" else "更换头像",
+                            color = Ak.accentText,
+                            style = AkType.metaStrong,
+                            modifier = Modifier.clickable(
+                                interactionSource = changeInteraction,
                                 indication = null,
                             ) { avatarPicker.launch(arrayOf("image/*")) },
-                        ) {
-                            AvatarView(ref = state.avatarRef, size = 54.dp)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                state.localUsername.ifBlank { "本机账号" },
-                                color = Ak.Text,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "纯本地离线账号",
-                                color = Ak.TextFaint,
-                                fontSize = 11.sp,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            val changeInteraction = remember { MutableInteractionSource() }
-                            Text(
-                                if (state.avatarRef.isBlank()) "+ 上传头像" else "更换头像",
-                                color = Ak.accent,
-                                fontSize = 11.sp,
-                                modifier = Modifier.clickable(
-                                    interactionSource = changeInteraction,
-                                    indication = null,
-                                ) { avatarPicker.launch(arrayOf("image/*")) },
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = actions.onLock,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        ) {
-                            Text("立即锁定", fontSize = 12.sp)
-                        }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = actions.onLock,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Ak.accentText),
+                        contentPadding = PaddingValues(horizontal = AkSpace.md, vertical = AkSpace.xs),
+                    ) {
+                        Text("立即锁定", style = AkType.control)
                     }
                 }
+                AkLine()
 
-                // ---------------------------------------------- 页内提示（若有）
+                // ---------------------------------------------- 页内提示（仅存在消息/错误时显现的唯一焦点块）
                 (state.error ?: state.message)?.let { text ->
-                    Spacer(Modifier.height(10.dp))
-                    Card(
-                        Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (state.error != null) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                        ),
+                    Spacer(Modifier.height(AkSpace.md))
+                    AkFocusBlock(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AkLayout.pagePadding),
+                        tone = if (state.error != null) Ak.Expense else Ak.accent,
+                        contentPadding = 0.dp,
                     ) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = AkType.meta,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(
                                 onClick = actions.onDismissNotice,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            ) { Text("知道了", fontSize = 12.sp) }
+                                contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                            ) { Text("知道了", style = AkType.metaStrong) }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(20.dp))
 
-                // ---------------------------------------------- 2. 第一组：记账与预算
+                // ---------------------------------------------- 2. 第一组：记账与预算（无框原生设置流）
                 ProfileGroupLabel("记账与预算")
-                AkPanel(accent = Ak.accent) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
                     // 账户与绑定中心（附 4 渠道紧凑状态点，一眼看清无需展开大卡片）
                     ProfileMenuRow(
                         title = "账户与绑定中心",
                         value = "管理",
-                        trailing = "›",
+                        icon = AppIcons.CreditCard,
                         onClick = actions.onOpenBindings,
                         subtitle = {
                             Row(
@@ -403,7 +386,7 @@ fun ProfileScreen(
                             }
                         },
                     )
-                    AkLine()
+                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
                     ProfileMenuRow(
                         title = "自动记账引导",
                         value = when {
@@ -412,206 +395,226 @@ fun ProfileScreen(
                             else -> "去设置"
                         },
                         valueHighlight = state.accessibilityConnected || state.notificationAccessGranted,
-                        trailing = "›",
+                        icon = AppIcons.Bell,
                         onClick = actions.onOpenNotificationSetup,
                     )
-                    AkLine()
+                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
                     // 花费方式与预算
                     ProfileMenuRow(
                         title = "花费方式与预算",
                         value = budgetSummary,
-                        trailing = if (expandedSection == ProfileSection.BUDGET) "▲" else "▾",
+                        icon = AppIcons.NavAsset,
+                        expanded = expandedSection == ProfileSection.BUDGET,
                         onClick = { toggle(ProfileSection.BUDGET) },
                     )
-                    if (expandedSection == ProfileSection.BUDGET) {
-                        Spacer(Modifier.height(8.dp))
-                        BudgetEditor(
-                            state = state,
-                            onSetBudget = actions.onSetBudget,
-                            onSetBudgetMode = actions.onSetBudgetMode,
-                            onSetMonthlyBudget = actions.onSetMonthlyBudget,
-                            onSetBudgetPeriod = actions.onSetBudgetPeriod,
-                            hint = "可选每日计划或月度总预算，保存后资产页会实时显示剩余进度。",
-                            embedded = true,
-                        )
-                        Spacer(Modifier.height(10.dp))
+                    AkExpandableVisibility(expandedSection == ProfileSection.BUDGET) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(8.dp))
+                            BudgetEditor(
+                                state = state,
+                                onSetBudget = actions.onSetBudget,
+                                onSetBudgetMode = actions.onSetBudgetMode,
+                                onSetMonthlyBudget = actions.onSetMonthlyBudget,
+                                onSetBudgetPeriod = actions.onSetBudgetPeriod,
+                                hint = "可选每日计划或月度总预算，保存后资产页会实时显示剩余进度。",
+                                embedded = true,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
                     }
-                    AkLine()
+                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
                     // 分类与自定义标签
                     ProfileMenuRow(
                         title = "分类与自定义标签",
                         value = tagsCatsSummary,
-                        trailing = if (expandedSection == ProfileSection.TAGS_CATS) "▲" else "▾",
+                        icon = AppIcons.Tag,
+                        expanded = expandedSection == ProfileSection.TAGS_CATS,
                         onClick = { toggle(ProfileSection.TAGS_CATS) },
                     )
-                    if (expandedSection == ProfileSection.TAGS_CATS) {
-                        Spacer(Modifier.height(8.dp))
-                        CategoryAndTagManagerPanel(
-                            customCategories = state.customCategories,
-                            userTags = state.userTags,
-                            onAddCustomCategory = actions.onAddCustomCategory,
-                            onRemoveCustomCategory = actions.onRemoveCustomCategory,
-                            onAddUserTag = actions.onAddUserTag,
-                            onRemoveUserTag = actions.onRemoveUserTag,
-                            embedded = true,
-                        )
-                        Spacer(Modifier.height(10.dp))
+                    AkExpandableVisibility(expandedSection == ProfileSection.TAGS_CATS) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(8.dp))
+                            CategoryAndTagManagerPanel(
+                                customCategories = state.customCategories,
+                                userTags = state.userTags,
+                                onAddCustomCategory = actions.onAddCustomCategory,
+                                onRemoveCustomCategory = actions.onRemoveCustomCategory,
+                                onAddUserTag = actions.onAddUserTag,
+                                onRemoveUserTag = actions.onRemoveUserTag,
+                                embedded = true,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(22.dp))
+                AkLine()
+                Spacer(Modifier.height(20.dp))
 
-                // ---------------------------------------------- 3. 第二组：外观、AI 与安全
+                // ---------------------------------------------- 3. 第二组：外观、AI 与安全（无框原生设置流）
                 ProfileGroupLabel("外观、AI 与安全")
-                AkPanel(accent = Ak.accent) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
                     // 外观与主题
                     ProfileMenuRow(
                         title = "外观与主题",
                         value = themeSummary,
-                        trailing = if (expandedSection == ProfileSection.THEME) "▲" else "▾",
+                        icon = AppIcons.Sliders,
+                        expanded = expandedSection == ProfileSection.THEME,
                         onClick = { toggle(ProfileSection.THEME) },
                     )
-                    if (expandedSection == ProfileSection.THEME) {
-                        Spacer(Modifier.height(8.dp))
-                        ThemeSettingsBody(
-                            state = state,
-                            onApplyBrandTheme = actions.onApplyBrandTheme,
-                            onSetThemeBase = actions.onSetThemeBase,
-                            onSetThemeAccent = actions.onSetThemeAccent,
-                            onAddHeroImage = { heroPicker.launch(arrayOf("image/*")) },
-                            onRemoveHeroImage = actions.onRemoveHeroImage,
-                            onResetHeroImages = actions.onResetHeroImages,
-                            onResetDefaultTheme = actions.onResetDefaultTheme,
-                        )
-                        Spacer(Modifier.height(10.dp))
+                    AkExpandableVisibility(expandedSection == ProfileSection.THEME) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(8.dp))
+                            ThemeSettingsBody(
+                                state = state,
+                                onApplyBrandTheme = actions.onApplyBrandTheme,
+                                onSetThemeBase = actions.onSetThemeBase,
+                                onSetThemeAccent = actions.onSetThemeAccent,
+                                onAddHeroImage = { heroPicker.launch(arrayOf("image/*")) },
+                                onRemoveHeroImage = actions.onRemoveHeroImage,
+                                onResetHeroImages = actions.onResetHeroImages,
+                                onResetDefaultTheme = actions.onResetDefaultTheme,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
                     }
 
-                    AkLine()
+                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
 
                     // 配置大模型 API（AI 记账与时段分析入口已移至「记一笔」与「统计」顶部）
                     ProfileMenuRow(
                         title = "配置大模型 API",
                         value = aiSummary,
                         valueHighlight = state.geminiConfigured,
-                        trailing = if (expandedSection == ProfileSection.AI_CONFIG) "▲" else "▾",
+                        icon = AppIcons.Sparkles,
+                        expanded = expandedSection == ProfileSection.AI_CONFIG,
                         onClick = { toggle(ProfileSection.AI_CONFIG) },
                     )
-                    if (expandedSection == ProfileSection.AI_CONFIG) {
-                        Spacer(Modifier.height(8.dp))
-                        GeminiConfigPanel(
-                            state = state,
-                            onOpenAiEntry = actions.onOpenAiEntry,
-                            onSaveConfig = actions.onSaveAiProviderConfig,
-                            onClearKey = actions.onClearAiProviderKey,
-                            onTestConnection = actions.onTestGeminiConnection,
-                            embedded = true,
-                        )
-                        Spacer(Modifier.height(10.dp))
+                    AkExpandableVisibility(expandedSection == ProfileSection.AI_CONFIG) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(8.dp))
+                            GeminiConfigPanel(
+                                state = state,
+                                onOpenAiEntry = actions.onOpenAiEntry,
+                                onSaveConfig = actions.onSaveAiProviderConfig,
+                                onClearKey = actions.onClearAiProviderKey,
+                                onTestConnection = actions.onTestGeminiConnection,
+                                embedded = true,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
                     }
 
-                    AkLine()
+                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
 
                     // 账单导入与离线备份
                     ProfileMenuRow(
                         title = "账单导入与离线备份",
                         value = "导入 / CSV / 加密",
-                        trailing = if (expandedSection == ProfileSection.BACKUP) "▲" else "▾",
+                        icon = AppIcons.Download,
+                        expanded = expandedSection == ProfileSection.BACKUP,
                         onClick = { toggle(ProfileSection.BACKUP) },
                     )
-                    if (expandedSection == ProfileSection.BACKUP) {
-                        Spacer(Modifier.height(8.dp))
-                        DataBackupPanel(
-                            busy = state.backupBusy,
-                            onOpenImport = actions.onOpenImport,
-                            onExportCsv = actions.onExportCsv,
-                            onExportEncryptedBackup = actions.onExportEncryptedBackup,
-                            onRestoreEncryptedBackup = actions.onRestoreEncryptedBackup,
-                            embedded = true,
-                        )
-                        Spacer(Modifier.height(10.dp))
+                    AkExpandableVisibility(expandedSection == ProfileSection.BACKUP) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(8.dp))
+                            DataBackupPanel(
+                                busy = state.backupBusy,
+                                onOpenImport = actions.onOpenImport,
+                                onExportCsv = actions.onExportCsv,
+                                onExportEncryptedBackup = actions.onExportEncryptedBackup,
+                                onRestoreEncryptedBackup = actions.onRestoreEncryptedBackup,
+                                embedded = true,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
                     }
 
-                    AkLine()
+                    AkInsetDivider(startIndent = 30.dp, endIndent = 0.dp)
 
                     // 修改密码
                     ProfileMenuRow(
                         title = "修改密码",
                         value = "本机锁屏",
-                        trailing = if (expandedSection == ProfileSection.PASSWORD) "▲" else "▾",
+                        icon = AppIcons.Lock,
+                        expanded = expandedSection == ProfileSection.PASSWORD,
                         onClick = { toggle(ProfileSection.PASSWORD) },
                     )
-                    if (expandedSection == ProfileSection.PASSWORD) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = oldPassword,
-                            onValueChange = { oldPassword = it },
-                            label = { Text("当前密码") },
-                            singleLine = true,
-                            enabled = !state.loading,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Next,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = newPassword,
-                            onValueChange = { newPassword = it },
-                            label = { Text("新密码") },
-                            singleLine = true,
-                            enabled = !state.loading,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Next,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = confirmPassword,
-                            onValueChange = { confirmPassword = it },
-                            label = { Text("确认新密码") },
-                            singleLine = true,
-                            enabled = !state.loading,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row2(
-                            left = {
-                                Button(
-                                    onClick = {
-                                        actions.onChangePassword(oldPassword, newPassword, confirmPassword)
-                                        oldPassword = ""; newPassword = ""; confirmPassword = ""
-                                        expandedSection = null
-                                        dismissKeyboard()
-                                    },
-                                    enabled = !state.loading,
-                                ) { Text("保存") }
-                            },
-                            right = {
-                                TextButton(
-                                    onClick = {
-                                        expandedSection = null
-                                        oldPassword = ""; newPassword = ""; confirmPassword = ""
-                                    },
-                                ) { Text("取消") }
-                            },
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "纯本地账号不支持找回密码，修改后请妥善记住。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Ak.TextDim,
-                        )
-                        Spacer(Modifier.height(8.dp))
+                    AkExpandableVisibility(expandedSection == ProfileSection.PASSWORD) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = oldPassword,
+                                onValueChange = { oldPassword = it },
+                                label = { Text("当前密码") },
+                                singleLine = true,
+                                enabled = !state.loading,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = newPassword,
+                                onValueChange = { newPassword = it },
+                                label = { Text("新密码") },
+                                singleLine = true,
+                                enabled = !state.loading,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = confirmPassword,
+                                onValueChange = { confirmPassword = it },
+                                label = { Text("确认新密码") },
+                                singleLine = true,
+                                enabled = !state.loading,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row2(
+                                left = {
+                                    Button(
+                                        onClick = {
+                                            actions.onChangePassword(oldPassword, newPassword, confirmPassword)
+                                            oldPassword = ""; newPassword = ""; confirmPassword = ""
+                                            expandedSection = null
+                                            dismissKeyboard()
+                                        },
+                                        enabled = !state.loading,
+                                    ) { Text("保存") }
+                                },
+                                right = {
+                                    TextButton(
+                                        onClick = {
+                                            expandedSection = null
+                                            oldPassword = ""; newPassword = ""; confirmPassword = ""
+                                        },
+                                    ) { Text("取消") }
+                                },
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "纯本地账号不支持找回密码，修改后请妥善记住。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Ak.TextDim,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
                     }
                 }
 
@@ -623,11 +626,11 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = { legalDoc = LegalDoc.TERMS }) {
-                        Text("用户协议", fontSize = 12.sp, color = Ak.TextDim)
+                        Text("用户协议", style = AkType.meta, color = Ak.TextDim)
                     }
-                    Text("·", fontSize = 12.sp, color = Ak.TextFaint)
+                    Text("·", style = AkType.meta, color = Ak.TextFaint)
                     TextButton(onClick = { legalDoc = LegalDoc.PRIVACY }) {
-                        Text("隐私政策", fontSize = 12.sp, color = Ak.TextDim)
+                        Text("隐私政策", style = AkType.meta, color = Ak.TextDim)
                     }
                 }
                 legalDoc?.let { doc ->
@@ -638,7 +641,7 @@ fun ProfileScreen(
             }
         }
 
-        // 上滑离开顶图后，在状态栏区域铺一层羽化过渡底色，避免文字滚进时间/电量图标重叠
+        // 状态栏下缘羽化，避免滚动文本透过。
         if (scrollState.value > 50) {
             Box(
                 Modifier
@@ -662,10 +665,9 @@ private fun ProfileGroupLabel(title: String) {
     Text(
         text = title,
         color = Ak.TextFaint,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.8.sp,
-        modifier = Modifier.padding(start = 6.dp, bottom = 5.dp),
+        style = AkType.metaStrong,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = AkLayout.pagePadding, bottom = AkSpace.sm),
     )
 }
 
@@ -673,47 +675,48 @@ private fun ProfileGroupLabel(title: String) {
 private fun ProfileMenuRow(
     title: String,
     value: String,
-    trailing: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    expanded: Boolean? = null,
     valueHighlight: Boolean = false,
     subtitle: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = 11.dp),
+            .pressBounce(scaleDown = 0.99f, onClick = onClick)
+            .heightIn(min = AkLayout.touch)
+            .padding(vertical = AkSpace.md),
     ) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(icon, null, Modifier.size(20.dp), tint = Ak.accentText)
+            Spacer(Modifier.width(AkSpace.md))
             Text(
                 text = title,
                 color = Ak.Text,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                style = AkType.bodyStrong,
                 modifier = Modifier.weight(1f),
             )
             if (value.isNotEmpty()) {
+                Spacer(Modifier.width(AkSpace.sm))
                 Text(
                     text = value,
+                    modifier = Modifier.widthIn(max = 124.dp),
                     color = if (valueHighlight) Ak.Income else Ak.TextDim,
-                    fontSize = 12.sp,
+                    style = AkType.meta,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(AkSpace.xs))
             }
-            Text(
-                text = trailing,
-                color = Ak.TextFaint,
-                fontSize = 13.sp,
-            )
+            if (expanded == null) Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Ak.TextDim)
+            else AkDisclosure(expanded)
         }
         if (subtitle != null) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(AkSpace.sm))
             subtitle()
         }
     }
@@ -728,11 +731,11 @@ private fun ChannelDot(label: String, active: Boolean) {
                 .clip(CircleShape)
                 .background(if (active) Ak.Income else Ak.LineStrong),
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(AkSpace.xs))
         Text(
             text = label,
             color = if (active) Ak.TextDim else Ak.TextFaint,
-            fontSize = 11.sp,
+            style = AkType.meta,
         )
     }
 }
@@ -749,23 +752,23 @@ private fun ThemeSettingsBody(
     onResetDefaultTheme: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        Text("AI 品牌主题套装（一键换肤）", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(6.dp))
+        Text("AI 品牌主题套装（一键换肤）", color = Ak.Text, style = AkType.control)
+        Spacer(Modifier.height(AkSpace.sm))
         Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
         ) {
             val activeAccentName = state.themeAccent.ifBlank { AkAccent.AQUA.name }
             val activeBaseName = state.themeBase.ifBlank { AkBase.FROST.name }
             BrandThemePreset.entries.forEach { preset ->
                 val selected = activeAccentName == preset.accent.name && activeBaseName == preset.base.name
                 val interaction = remember { MutableInteractionSource() }
-                val cardShape = RoundedCornerShape(10.dp)
+                val cardShape = RoundedCornerShape(AkRadius.card)
                 Column(
                     Modifier
-                        .width(114.dp)
+                        .width(128.dp)
                         .clip(cardShape)
                         .background(Ak.PanelHigh)
                         .border(
@@ -781,13 +784,13 @@ private fun ThemeSettingsBody(
                             interactionSource = interaction,
                             indication = null,
                         ) { onApplyBrandTheme(preset) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier
                                 .size(20.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(AkRadius.chip))
                                 .background(Brush.linearGradient(preset.style.gradientColors)),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -797,150 +800,68 @@ private fun ThemeSettingsBody(
                                 brush = SolidColor(Color.White),
                             )
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(AkSpace.xs))
                         Text(
                             preset.label,
                             color = Ak.Text,
-                            fontSize = 11.sp,
+                            style = AkType.metaStrong,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(AkSpace.xs))
                     Text(
                         preset.subtitle,
                         color = Ak.TextFaint,
-                        fontSize = 9.sp,
+                        style = AkType.meta,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(AkSpace.md))
 
-        Text("底色", color = Ak.Text, fontSize = 13.sp)
-        Spacer(Modifier.height(6.dp))
+        Text("底色", color = Ak.Text, style = AkType.control)
+        Spacer(Modifier.height(AkSpace.sm))
         Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
         ) {
             val currentBase = state.themeBase.ifBlank { AkBase.FROST.name }
             AkBase.entries.forEach { option ->
                 val selected = option.name == currentBase
-                val interaction = remember { MutableInteractionSource() }
-                val baseStyle = when (option) {
-                    AkBase.GEMINI -> AkVisualStyle.GEMINI
-                    AkBase.CLAUDE -> AkVisualStyle.CLAUDE
-                    AkBase.CHATGPT -> AkVisualStyle.CHATGPT
-                    else -> null
-                }
-                val chipBg = if (selected && baseStyle != null) {
-                    Brush.linearGradient(baseStyle.gradientColors)
-                } else {
-                    SolidColor(akChipBackground(selected))
-                }
-                Box(
-                    Modifier
-                        .background(chipBg)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                        ) { onSetThemeBase(option.name) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (baseStyle != null) {
-                            BrandEmblem(
-                                style = baseStyle,
-                                size = 11.dp,
-                                brush = if (selected) {
-                                    SolidColor(Color.White)
-                                } else {
-                                    Brush.linearGradient(baseStyle.gradientColors)
-                                },
-                            )
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        Text(
-                            option.label,
-                            color = if (selected && baseStyle != null) Color.White else akChipText(selected),
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    }
-                }
+                ThemeTile(option.label, option, Ak.accent, selected) { onSetThemeBase(option.name) }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(AkSpace.md))
 
-        Text("主题色", color = Ak.Text, fontSize = 13.sp)
-        Spacer(Modifier.height(6.dp))
+        Text("主题色", color = Ak.Text, style = AkType.control)
+        Spacer(Modifier.height(AkSpace.sm))
         Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(AkSpace.md),
         ) {
             val current = state.themeAccent.ifBlank { AkAccent.AQUA.name }
             AkAccent.entries.forEach { option ->
                 val selected = option.name == current
-                val interaction = remember { MutableInteractionSource() }
-                Column(
-                    Modifier.clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                    ) { onSetThemeAccent(option.name) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    val accentBrandStyle = when (option) {
-                        AkAccent.GEMINI -> AkVisualStyle.GEMINI
-                        AkAccent.DEEPSEEK -> AkVisualStyle.DEEPSEEK
-                        AkAccent.CHATGPT -> AkVisualStyle.CHATGPT
-                        AkAccent.CLAUDE -> AkVisualStyle.CLAUDE
-                        AkAccent.QWEN -> AkVisualStyle.QWEN
-                        else -> null
-                    }
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .background(
-                                if (accentBrandStyle != null) {
-                                    Brush.linearGradient(accentBrandStyle.gradientColors)
-                                } else {
-                                    SolidColor(option.color)
-                                },
-                            )
-                            .then(if (selected) Modifier.border(2.dp, Ak.Text) else Modifier),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (accentBrandStyle != null) {
-                            BrandEmblem(
-                                style = accentBrandStyle,
-                                size = 15.dp,
-                                brush = SolidColor(Color.White),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        option.label,
-                        color = if (selected) Ak.Text else Ak.TextDim,
-                        fontSize = 11.sp,
-                    )
-                }
+                ThemeTile(option.label, Ak.base, option.color, selected) { onSetThemeAccent(option.name) }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(AkSpace.md))
 
-        Text("顶部图片", color = Ak.Text, fontSize = 13.sp)
-        Spacer(Modifier.height(6.dp))
+        Text("顶部图片", color = Ak.Text, style = AkType.control)
+        Spacer(Modifier.height(AkSpace.sm))
         Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
             verticalAlignment = Alignment.Top,
         ) {
             state.heroImages.forEach { ref ->
@@ -948,41 +869,43 @@ private fun ThemeSettingsBody(
                     HeroThumb(ref = ref, size = 50.dp)
                     TextButton(
                         onClick = { onRemoveHeroImage(ref) },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        contentPadding = PaddingValues(horizontal = AkSpace.xs, vertical = 0.dp),
                     ) {
-                        Text("移除", color = Ak.TextDim, fontSize = 10.sp)
+                        Text("移除", color = Ak.TextDim, style = AkType.meta)
                     }
                 }
             }
             val addInteraction = remember { MutableInteractionSource() }
+            val addShape = RoundedCornerShape(AkRadius.control)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     Modifier
                         .size(50.dp)
-                        .background(Ak.PanelHigh)
-                        .border(1.dp, Ak.Line)
+                        .clip(addShape)
+                        .background(Ak.PanelHigh, addShape)
+                        .border(0.5.dp, Ak.Line, addShape)
                         .clickable(
                             interactionSource = addInteraction,
                             indication = null,
                         ) { onAddHeroImage() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("+", color = Ak.accent, fontSize = 20.sp)
+                    Icon(AppIcons.Add, "添加顶部图片", Modifier.size(20.dp), tint = Ak.accentText)
                 }
                 TextButton(
                     onClick = onAddHeroImage,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = AkSpace.xs, vertical = 0.dp),
                 ) {
-                    Text("添加", color = Ak.TextDim, fontSize = 10.sp)
+                    Text("添加", color = Ak.TextDim, style = AkType.meta)
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(AkSpace.sm)) {
             TextButton(onClick = onResetHeroImages) {
-                Text("恢复默认两张", color = Ak.TextDim, fontSize = 11.sp)
+                Text("恢复默认两张", color = Ak.TextDim, style = AkType.metaStrong)
             }
             TextButton(onClick = onResetDefaultTheme) {
-                Text("恢复默认方舟风", color = Ak.TextDim, fontSize = 11.sp)
+                Text("恢复默认方舟风", color = Ak.TextDim, style = AkType.metaStrong)
             }
         }
     }
@@ -995,15 +918,10 @@ private fun BindingLine(name: String, status: String, on: Boolean) {
             Text(name, style = MaterialTheme.typography.bodyLarge)
         },
         right = {
-            Text(
-                if (on) "✅ $status" else status,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (on) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (on) Icon(AppIcons.Check, null, Modifier.size(16.dp), tint = Ak.Income)
+                Text(status, style = MaterialTheme.typography.bodySmall, color = if (on) Ak.Income else Ak.TextDim)
+            }
         },
     )
 }
@@ -1067,36 +985,35 @@ private fun CategoryAndTagManagerPanel(
                         .size(width = 3.dp, height = 14.dp)
                         .background(Ak.accent),
                 )
-                Spacer(Modifier.width(8.dp))
-                Text("分类与自定义标签", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(AkSpace.sm))
+                Text("分类与自定义标签", color = Ak.Text, style = AkType.sectionTitle)
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(AkSpace.xs))
         }
         Text(
             "内置已细化 12 大类、50+ 子类；可再补充自定义分类与 #标签，记账和筛选时随时可用。",
             color = Ak.TextDim,
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
+            style = AkType.meta,
         )
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(AkSpace.md))
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("自定义标签（点 × 移除）", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text("自定义标签（点按移除）", color = Ak.Text, style = AkType.control)
             TextButton(onClick = { addingTag = !addingTag }) {
-                Text(if (addingTag) "收起" else "+ 新增标签", color = Ak.accent, fontSize = 12.sp)
+                Text(if (addingTag) "收起" else "+ 新增标签", color = Ak.accentText, style = AkType.metaStrong)
             }
         }
         if (userTags.isEmpty()) {
-            Text("暂无预设标签，点右上角「+ 新增标签」添加。", color = Ak.TextFaint, fontSize = 11.sp)
+            Text("暂无预设标签，点右上角「+ 新增标签」添加。", color = Ak.TextFaint, style = AkType.meta)
         } else {
             FlowRow(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
             ) {
                 userTags.forEach { tag ->
                     val inter = remember { MutableInteractionSource() }
@@ -1106,19 +1023,19 @@ private fun CategoryAndTagManagerPanel(
                             .clickable(interactionSource = inter, indication = null) {
                                 onRemoveUserTag(tag)
                             }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                            .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                     ) {
-                        Text("#$tag ×", color = Ak.Text, fontSize = 12.sp)
+                        RemoveLabel("#$tag")
                     }
                 }
             }
         }
         if (addingTag) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(AkSpace.sm))
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
             ) {
                 OutlinedTextField(
                     value = tagInput,
@@ -1142,27 +1059,27 @@ private fun CategoryAndTagManagerPanel(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(AkSpace.md))
         AkLine()
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(AkSpace.sm))
 
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("自定义分类（点 × 移除）", color = Ak.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text("自定义分类（点按移除）", color = Ak.Text, style = AkType.control)
             TextButton(onClick = { addingCat = !addingCat }) {
-                Text(if (addingCat) "收起" else "+ 新增分类", color = Ak.accent, fontSize = 12.sp)
+                Text(if (addingCat) "收起" else "+ 新增分类", color = Ak.accentText, style = AkType.metaStrong)
             }
         }
         if (customCategories.isEmpty()) {
-            Text("尚未添加自定义分类，可扩充一级分类或给已有分类加子类。", color = Ak.TextFaint, fontSize = 11.sp)
+            Text("尚未添加自定义分类，可扩充一级分类或给已有分类加子类。", color = Ak.TextFaint, style = AkType.meta)
         } else {
             FlowRow(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
             ) {
                 customCategories.forEach { cat ->
                     val inter = remember { MutableInteractionSource() }
@@ -1172,22 +1089,22 @@ private fun CategoryAndTagManagerPanel(
                             .clickable(interactionSource = inter, indication = null) {
                                 onRemoveCustomCategory(cat)
                             }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                            .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                     ) {
-                        Text("$cat ×", color = Ak.Text, fontSize = 12.sp)
+                        RemoveLabel(cat)
                     }
                 }
             }
         }
         if (addingCat) {
-            Spacer(Modifier.height(6.dp))
-            Text("归属到已有大类（可选，不选则新建一级大类）：", color = Ak.TextDim, fontSize = 11.sp)
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(AkSpace.sm))
+            Text("归属到已有大类（可选，不选则新建一级大类）：", color = Ak.TextDim, style = AkType.meta)
+            Spacer(Modifier.height(AkSpace.xs))
             Row(
                 Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
             ) {
                 val newSel = selectedParentCat.isEmpty()
                 val newInter = remember { MutableInteractionSource() }
@@ -1197,9 +1114,9 @@ private fun CategoryAndTagManagerPanel(
                         .clickable(interactionSource = newInter, indication = null) {
                             selectedParentCat = ""
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                 ) {
-                    Text("新建大类", color = akChipText(newSel), fontSize = 11.sp)
+                    Text("新建大类", color = akChipText(newSel), style = AkType.metaStrong)
                 }
                 AutoCategory.DEFAULT_CATEGORIES.filter { it != "其他" }.forEach { parent ->
                     val sel = selectedParentCat == parent
@@ -1210,9 +1127,9 @@ private fun CategoryAndTagManagerPanel(
                             .clickable(interactionSource = inter, indication = null) {
                                 selectedParentCat = parent
                             }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                     ) {
-                        Text(parent, color = akChipText(sel), fontSize = 11.sp)
+                        Text(parent, color = akChipText(sel), style = AkType.metaStrong)
                     }
                 }
             }
@@ -1333,22 +1250,21 @@ private fun DataBackupPanel(
                         .size(width = 3.dp, height = 14.dp)
                         .background(Ak.accent),
                 )
-                Spacer(Modifier.width(8.dp))
-                Text("数据导出与离线备份", color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(AkSpace.sm))
+                Text("数据导出与离线备份", color = Ak.Text, style = AkType.sectionTitle)
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(AkSpace.xs))
         }
         Text(
             "纯离线保存与换机迁移：支持标准 CSV 表格，以及 AES-256 口令加密全量备份（含账目、账户、标签、自定义分类与院校，不含登录密码与校园卡凭据）。",
             color = Ak.TextDim,
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
+            style = AkType.meta,
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(AkSpace.md))
 
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+            verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
         ) {
             if (onOpenImport != null) {
                 Button(
@@ -1382,124 +1298,128 @@ private fun DataBackupPanel(
         }
 
         if (busy) {
-            Spacer(Modifier.height(8.dp))
-            Text("正在处理数据，请稍候...", color = Ak.accent, fontSize = 12.sp)
+            Spacer(Modifier.height(AkSpace.sm))
+            Text("正在处理数据，请稍候...", color = Ak.accentText, style = AkType.meta)
         }
 
         localError?.let { err ->
-            Spacer(Modifier.height(6.dp))
-            Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            Spacer(Modifier.height(AkSpace.sm))
+            Text(err, color = MaterialTheme.colorScheme.error, style = AkType.meta)
         }
 
-        if (mode == "backup") {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "请为这份备份文件设置一个加密密码（至少 ${BackupManager.MIN_PASSWORD_LENGTH} 位），换机恢复时需要输入同一密码：",
-                color = Ak.TextDim,
-                fontSize = 11.sp,
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = backupPwd,
-                onValueChange = { backupPwd = it; localError = null },
-                label = { Text("备份密码") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = backupPwdConfirm,
-                onValueChange = { backupPwdConfirm = it; localError = null },
-                label = { Text("再次确认备份密码") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    val invalid = BackupManager.validateBackupPassword(backupPwd)
-                    when {
-                        invalid != null -> localError = invalid
-                        backupPwd != backupPwdConfirm -> localError = "两次输入的备份密码不一致"
-                        else -> {
-                            localError = null
-                            pendingBackupPwd = backupPwd
-                            dismissKeyboard()
-                            backupCreator.launch("我的账本_加密备份_${stamp()}.ecardbak")
+        AkExpandableVisibility(mode == "backup") {
+            Column(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(AkSpace.md))
+                Text(
+                    "请为这份备份文件设置一个加密密码（至少 ${BackupManager.MIN_PASSWORD_LENGTH} 位），换机恢复时需要输入同一密码：",
+                    color = Ak.TextDim,
+                    style = AkType.meta,
+                )
+                Spacer(Modifier.height(AkSpace.sm))
+                OutlinedTextField(
+                    value = backupPwd,
+                    onValueChange = { backupPwd = it; localError = null },
+                    label = { Text("备份密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(AkSpace.sm))
+                OutlinedTextField(
+                    value = backupPwdConfirm,
+                    onValueChange = { backupPwdConfirm = it; localError = null },
+                    label = { Text("再次确认备份密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(AkSpace.sm))
+                Button(
+                    onClick = {
+                        val invalid = BackupManager.validateBackupPassword(backupPwd)
+                        when {
+                            invalid != null -> localError = invalid
+                            backupPwd != backupPwdConfirm -> localError = "两次输入的备份密码不一致"
+                            else -> {
+                                localError = null
+                                pendingBackupPwd = backupPwd
+                                dismissKeyboard()
+                                backupCreator.launch("我的账本_加密备份_${stamp()}.ecardbak")
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                ) { Text("选择保存位置并备份") }
+            }
+        }
+
+        AkExpandableVisibility(mode == "restore") {
+            Column(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(AkSpace.md))
+                Text("选择恢复方式：", color = Ak.Text, style = AkType.metaStrong)
+                Spacer(Modifier.height(AkSpace.sm))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                    verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                ) {
+                    listOf(
+                        BackupManager.RestoreMode.MERGE to "合并恢复（保留现有数据）",
+                        BackupManager.RestoreMode.REPLACE to "覆盖恢复（清空后还原）",
+                    ).forEach { (option, label) ->
+                        val sel = restoreMode == option
+                        val inter = remember { MutableInteractionSource() }
+                        Box(
+                            Modifier
+                                .background(akChipBackground(sel))
+                                .clickable(interactionSource = inter, indication = null) {
+                                    restoreMode = option
+                                }
+                                .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
+                        ) {
+                            Text(
+                                label,
+                                color = akChipText(sel),
+                                style = AkType.metaStrong,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            )
                         }
                     }
-                },
-                enabled = !busy,
-            ) { Text("选择保存位置并备份") }
-        }
-
-        if (mode == "restore") {
-            Spacer(Modifier.height(10.dp))
-            Text("选择恢复方式：", color = Ak.Text, fontSize = 12.sp)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                listOf(
-                    BackupManager.RestoreMode.MERGE to "合并恢复（保留现有数据）",
-                    BackupManager.RestoreMode.REPLACE to "覆盖恢复（清空后还原）",
-                ).forEach { (option, label) ->
-                    val sel = restoreMode == option
-                    val inter = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .background(akChipBackground(sel))
-                            .clickable(interactionSource = inter, indication = null) {
-                                restoreMode = option
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            label,
-                            color = akChipText(sel),
-                            fontSize = 11.sp,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    }
                 }
-            }
-            if (restoreMode == BackupManager.RestoreMode.REPLACE) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "注意：覆盖恢复会清空本机当前所有账目与账户，再用备份文件完整替换（不会改你的本机登录密码）。",
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 11.sp,
+                if (restoreMode == BackupManager.RestoreMode.REPLACE) {
+                    Spacer(Modifier.height(AkSpace.xs))
+                    Text(
+                        "注意：覆盖恢复会清空本机当前所有账目与账户，再用备份文件完整替换（不会改你的本机登录密码）。",
+                        color = MaterialTheme.colorScheme.error,
+                        style = AkType.meta,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = restorePwd,
+                    onValueChange = { restorePwd = it; localError = null },
+                    label = { Text("输入备份密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (restorePwd.isBlank()) {
+                            localError = "请先输入备份密码"
+                        } else {
+                            localError = null
+                            pendingRestorePwd = restorePwd
+                            dismissKeyboard()
+                            backupOpener.launch(arrayOf("*/*"))
+                        }
+                    },
+                    enabled = !busy,
+                ) { Text("选择备份文件并恢复") }
             }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = restorePwd,
-                onValueChange = { restorePwd = it; localError = null },
-                label = { Text("输入备份密码") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    if (restorePwd.isBlank()) {
-                        localError = "请先输入备份密码"
-                    } else {
-                        localError = null
-                        pendingRestorePwd = restorePwd
-                        dismissKeyboard()
-                        backupOpener.launch(arrayOf("*/*"))
-                    }
-                },
-                enabled = !busy,
-            ) { Text("选择备份文件并恢复") }
         }
     }
 
@@ -1554,22 +1474,21 @@ private fun GeminiConfigPanel(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     GeminiSparkle(size = 15.dp)
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(AkSpace.sm))
                     Text(
                         "AI 记账助手（支持多模型）",
                         color = Ak.Text,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = AkType.sectionTitle,
                     )
                 }
                 Text(
                     if (state.geminiConfigured) "已启用" else "纯离线",
                     color = if (state.geminiConfigured) Ak.Income else Ak.TextFaint,
-                    fontSize = 11.sp,
+                    style = AkType.metaStrong,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(AkSpace.xs))
         }
         Text(
             if (state.geminiConfigured) {
@@ -1578,24 +1497,23 @@ private fun GeminiConfigPanel(
                 "可选功能：可接入 Gemini / DeepSeek / 通义千问 / Kimi / 智谱 / OpenAI 等任意兼容 API Key。"
             },
             color = Ak.TextDim,
-            fontSize = 12.sp,
+            style = AkType.meta,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(AkSpace.xs))
         Text(
             "隐私边界：仅手动点击时联网；API Key 走系统 Keystore AES-GCM 加密，绝不写入备份或日志；Gemini 协议强制 store=false。",
             color = Ak.TextFaint,
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
+            style = AkType.meta,
         )
         if (!embedded) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(AkSpace.md))
             Button(
                 onClick = onOpenAiEntry,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("打开 AI 助手（智能记账 / 时段账单分析）")
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(AkSpace.sm))
             OutlinedButton(
                 onClick = { expanded = !expanded },
                 modifier = Modifier.fillMaxWidth(),
@@ -1604,205 +1522,207 @@ private fun GeminiConfigPanel(
             }
         }
 
-        if (expanded) {
-            Spacer(Modifier.height(10.dp))
-            if (!embedded) {
-                AkLine()
-                Spacer(Modifier.height(10.dp))
-            }
-
-            Text("选择服务商（各厂商密钥独立加密保存）", color = Ak.TextDim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            val selectedProviderHasKey = selectedProviderId in state.configuredAiProviders ||
-                (state.geminiConfigured && selectedProviderId == state.geminiProviderId)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                GeminiClient.PROVIDER_PRESETS.forEach { preset ->
-                    val hasSaved = preset.id in state.configuredAiProviders ||
-                        (state.geminiConfigured && preset.id == state.geminiProviderId)
-                    FilterChip(
-                        selected = selectedProviderId == preset.id,
-                        onClick = {
-                            selectedProviderId = preset.id
-                            selectedProtocol = preset.protocol
-                            baseUrlInput = preset.baseUrl
-                            modelInput = preset.defaultModel
-                        },
-                        label = {
-                            Text(
-                                if (hasSaved) "${preset.label} ●" else preset.label,
-                                fontSize = 12.sp,
-                            )
-                        },
-                    )
+        AkExpandableVisibility(expanded) {
+            Column(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(AkSpace.md))
+                if (!embedded) {
+                    AkLine()
+                    Spacer(Modifier.height(AkSpace.md))
                 }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(currentPreset.hint, color = Ak.TextFaint, fontSize = 11.sp)
 
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = apiKeyInput,
-                onValueChange = { apiKeyInput = it },
-                label = {
-                    Text(
-                        if (selectedProviderHasKey) {
-                            "${currentPreset.label} API Key（已存，留空保留）"
-                        } else {
-                            "${currentPreset.label} API Key"
-                        },
-                    )
-                },
-                placeholder = { Text(if (selectedProtocol == GeminiClient.ApiProtocol.GEMINI_INTERACTIONS) "AIza..." else "sk-...") },
-                singleLine = true,
-                // 用普通 Ascii 键盘避免小米/国产 ROM 弹出禁用粘贴的安全密码键盘，并提供一键粘贴
-                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Ascii,
-                    autoCorrectEnabled = false,
-                    imeAction = ImeAction.Next,
-                ),
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
+                Text("选择服务商（各厂商密钥独立加密保存）", color = Ak.TextDim, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(AkSpace.sm))
+                val selectedProviderHasKey = selectedProviderId in state.configuredAiProviders ||
+                    (state.geminiConfigured && selectedProviderId == state.geminiProviderId)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                    verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                ) {
+                    GeminiClient.PROVIDER_PRESETS.forEach { preset ->
+                        val hasSaved = preset.id in state.configuredAiProviders ||
+                            (state.geminiConfigured && preset.id == state.geminiProviderId)
+                        FilterChip(
+                            selected = selectedProviderId == preset.id,
                             onClick = {
-                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                                if (pasted.isNotEmpty()) apiKeyInput = pasted
+                                selectedProviderId = preset.id
+                                selectedProtocol = preset.protocol
+                                baseUrlInput = preset.baseUrl
+                                modelInput = preset.defaultModel
                             },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        ) {
-                            Text("粘贴", color = Ak.accent, fontSize = 12.sp)
-                        }
-                        TextButton(
-                            onClick = { showApiKey = !showApiKey },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        ) {
-                            Text(if (showApiKey) "隐藏" else "显示", color = Ak.TextDim, fontSize = 11.sp)
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(10.dp))
-            Text("模型名称（可点选或自由输入）", color = Ak.TextDim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                currentPreset.models.forEach { presetModel ->
-                    FilterChip(
-                        selected = modelInput == presetModel,
-                        onClick = { modelInput = presetModel },
-                        label = { Text(presetModel, fontSize = 11.sp) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = modelInput,
-                onValueChange = { modelInput = it },
-                label = { Text("自定义模型 ID") },
-                placeholder = { Text(currentPreset.defaultModel) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(10.dp))
-            Text("接口协议", color = Ak.TextDim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                GeminiClient.ApiProtocol.entries.forEach { proto ->
-                    FilterChip(
-                        selected = selectedProtocol == proto,
-                        onClick = { selectedProtocol = proto },
-                        label = { Text(proto.label, fontSize = 11.sp) },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = baseUrlInput,
-                onValueChange = { baseUrlInput = it },
-                label = { Text("接口地址（支持 HTTPS 官方或中转站）") },
-                placeholder = { Text(currentPreset.baseUrl) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Done,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = {
-                        onSaveConfig(
-                            apiKeyInput,
-                            modelInput,
-                            baseUrlInput,
-                            selectedProviderId,
-                            selectedProtocol,
+                            label = {
+                                Text(
+                                    if (hasSaved) "${preset.label} ●" else preset.label,
+                                    style = AkType.metaStrong,
+                                )
+                            },
                         )
-                        apiKeyInput = ""
-                        dismissKeyboard()
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("保存配置")
-                }
-                OutlinedButton(
-                    onClick = {
-                        dismissKeyboard()
-                        onTestConnection()
-                    },
-                    enabled = state.geminiConfigured && !state.geminiTesting,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (state.geminiTesting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("测试中…")
-                    } else {
-                        Text("测试连通")
                     }
                 }
-            }
+                Spacer(Modifier.height(AkSpace.xs))
+                Text(currentPreset.hint, color = Ak.TextFaint, style = AkType.meta)
 
-            if (selectedProviderHasKey) {
-                Spacer(Modifier.height(4.dp))
-                TextButton(
-                    onClick = {
-                        apiKeyInput = ""
-                        onClearKey(selectedProviderId)
+                Spacer(Modifier.height(AkSpace.md))
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = {
+                        Text(
+                            if (selectedProviderHasKey) {
+                                "${currentPreset.label} API Key（已存，留空保留）"
+                            } else {
+                                "${currentPreset.label} API Key"
+                            },
+                        )
                     },
-                ) {
-                    Text("清除「${currentPreset.label}」本地 API Key", color = Ak.Expense, fontSize = 12.sp)
-                }
-            }
-
-            state.geminiTestResult?.let { resultText ->
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    resultText,
-                    color = if (resultText.startsWith("连接成功")) Ak.Income else Ak.Expense,
-                    fontSize = 12.sp,
+                    placeholder = { Text(if (selectedProtocol == GeminiClient.ApiProtocol.GEMINI_INTERACTIONS) "AIza..." else "sk-...") },
+                    singleLine = true,
+                    // 用普通 Ascii 键盘避免小米/国产 ROM 弹出禁用粘贴的安全密码键盘，并提供一键粘贴
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Next,
+                    ),
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = {
+                                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                    if (pasted.isNotEmpty()) apiKeyInput = pasted
+                                },
+                                contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                            ) {
+                                Text("粘贴", color = Ak.accentText, style = AkType.metaStrong)
+                            }
+                            TextButton(
+                                onClick = { showApiKey = !showApiKey },
+                                contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
+                            ) {
+                                Text(if (showApiKey) "隐藏" else "显示", color = Ak.TextDim, style = AkType.meta)
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
                 )
+
+                Spacer(Modifier.height(AkSpace.md))
+                Text("模型名称（可点选或自由输入）", color = Ak.TextDim, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(AkSpace.sm))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                    verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                ) {
+                    currentPreset.models.forEach { presetModel ->
+                        FilterChip(
+                            selected = modelInput == presetModel,
+                            onClick = { modelInput = presetModel },
+                            label = { Text(presetModel, style = AkType.metaStrong) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(AkSpace.sm))
+                OutlinedTextField(
+                    value = modelInput,
+                    onValueChange = { modelInput = it },
+                    label = { Text("自定义模型 ID") },
+                    placeholder = { Text(currentPreset.defaultModel) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(AkSpace.md))
+                Text("接口协议", color = Ak.TextDim, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(AkSpace.sm))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                    verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                ) {
+                    GeminiClient.ApiProtocol.entries.forEach { proto ->
+                        FilterChip(
+                            selected = selectedProtocol == proto,
+                            onClick = { selectedProtocol = proto },
+                            label = { Text(proto.label, style = AkType.metaStrong) },
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(AkSpace.sm))
+                OutlinedTextField(
+                    value = baseUrlInput,
+                    onValueChange = { baseUrlInput = it },
+                    label = { Text("接口地址（支持 HTTPS 官方或中转站）") },
+                    placeholder = { Text(currentPreset.baseUrl) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(AkSpace.md))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                ) {
+                    Button(
+                        onClick = {
+                            onSaveConfig(
+                                apiKeyInput,
+                                modelInput,
+                                baseUrlInput,
+                                selectedProviderId,
+                                selectedProtocol,
+                            )
+                            apiKeyInput = ""
+                            dismissKeyboard()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("保存配置")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            dismissKeyboard()
+                            onTestConnection()
+                        },
+                        enabled = state.geminiConfigured && !state.geminiTesting,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (state.geminiTesting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(AkSpace.sm))
+                            Text("测试中…")
+                        } else {
+                            Text("测试连通")
+                        }
+                    }
+                }
+
+                if (selectedProviderHasKey) {
+                    Spacer(Modifier.height(AkSpace.xs))
+                    TextButton(
+                        onClick = {
+                            apiKeyInput = ""
+                            onClearKey(selectedProviderId)
+                        },
+                    ) {
+                        Text("清除「${currentPreset.label}」本地 API Key", color = Ak.Expense, style = AkType.metaStrong)
+                    }
+                }
+
+                state.geminiTestResult?.let { resultText ->
+                    Spacer(Modifier.height(AkSpace.sm))
+                    Text(
+                        resultText,
+                        color = if (resultText.startsWith("连接成功")) Ak.Income else Ak.Expense,
+                        style = AkType.meta,
+                    )
+                }
             }
         }
     }
@@ -1811,5 +1731,39 @@ private fun GeminiConfigPanel(
         Column(Modifier.fillMaxWidth()) { content() }
     } else {
         AkPanel(tag = "AI ASSISTANT", accent = Ak.accent) { content() }
+    }
+}
+
+@Composable
+private fun RemoveLabel(name: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 38.dp)) {
+        Text(name, color = Ak.Text, style = AkType.metaStrong)
+        Icon(AppIcons.Close, "移除$name", Modifier.size(16.dp), tint = Ak.TextDim)
+    }
+}
+
+@Composable
+private fun ThemeTile(label: String, base: AkBase, accent: Color, selected: Boolean, choose: () -> Unit) {
+    val (background, surface) = when (base) {
+        AkBase.FROST -> Color(0xFFD7EBF2) to Color(0xF0FFFFFF)
+        AkBase.WHITE -> Color.White to Color(0xFFF3F6F8)
+        AkBase.MIST -> Color(0xFFE1E8EC) to Color.White
+        AkBase.GEMINI -> Color(0xFF161E3D) to Color(0xFF1F2B52)
+        AkBase.DARK -> Color(0xFF061317) to Color(0xFF0C1F26)
+        AkBase.CLAUDE -> Color(0xFFF5EFE6) to Color(0xFFFCF9F4)
+        AkBase.CHATGPT -> Color(0xFF141414) to Color(0xFF242424)
+    }
+    Column(Modifier.width(70.dp).selectable(selected, onClick = choose),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().height(48.dp).background(background, AkLayout.segment)
+            .border(if (selected) 2.dp else 0.5.dp, if (selected) Ak.accentText else Ak.LineStrong, AkLayout.segment)
+            .padding(AkSpace.sm)) {
+            Row(Modifier.fillMaxSize().background(surface, RoundedCornerShape(AkRadius.chip)).padding(AkSpace.xs),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Box(Modifier.size(14.dp).background(accent, CircleShape))
+                if (selected) Icon(AppIcons.Check, "已选择", Modifier.size(18.dp), tint = accent.readableOn(surface))
+            }
+        }
+        Text(label, color = if (selected) Ak.Text else Ak.TextDim, style = AkType.meta)
     }
 }

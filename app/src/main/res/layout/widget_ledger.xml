@@ -7,9 +7,9 @@
     android:gravity="center_vertical"
     android:orientation="vertical"
     android:paddingStart="12dp"
-    android:paddingTop="10dp"
+    android:paddingTop="8dp"
     android:paddingEnd="12dp"
-    android:paddingBottom="10dp">
+    android:paddingBottom="8dp">
 
     <!-- 标题栏：应用名 + 校园卡/总资产余额（支持隐私掩码 ¥ ****） -->
     <LinearLayout
@@ -62,7 +62,7 @@
             android:maxLines="1"
             android:text="今日已花 ¥0.00"
             android:textColor="#FFFFFFFF"
-            android:textSize="15sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView

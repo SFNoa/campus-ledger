@@ -1,18 +1,11 @@
 package com.morchid.ecardledger.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -63,7 +56,7 @@ fun LocalAuthScreen(
 
     Column(
         Modifier
-            .fillMaxSize()
+            .fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -141,17 +134,10 @@ fun LocalAuthScreen(
 
         state.error?.let { text ->
             Spacer(Modifier.height(12.dp))
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                ),
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(text, style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(onClick = onDismissNotice) { Text("知道了") }
-                }
+            AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.Expense, contentPadding = 12.dp) {
+                Text(text, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onDismissNotice) { Text("知道了") }
             }
         }
 
@@ -173,27 +159,22 @@ fun LocalAuthScreen(
         }
 
         Spacer(Modifier.height(24.dp))
+        AkLine()
+        Spacer(Modifier.height(14.dp))
 
-        Card(
-            Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            ),
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("账号说明", style = MaterialTheme.typography.labelLarge)
-                Bullet("账号只存在这台手机上，纯离线运行，不联网也不上传数据。")
-                Bullet("这不是学校账号，校园卡、微信和支付宝在进入后按需绑定。")
-                Bullet("密码仅在本地加密保存，不会保存明文。")
-                Bullet("纯本地账号没有找回密码功能，请妥善记住，遗忘后需清除应用数据重设。")
-                if (!registering) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "忘记密码无法找回，请在系统应用设置中清除本应用数据后重新创建。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("账号说明", style = MaterialTheme.typography.labelLarge, color = Ak.TextDim)
+            Bullet("账号只存在这台手机上，纯离线运行，不联网也不上传数据。")
+            Bullet("这不是学校账号，校园卡、微信和支付宝在进入后按需绑定。")
+            Bullet("密码仅在本地加密保存，不会保存明文。")
+            Bullet("纯本地账号没有找回密码功能，请妥善记住，遗忘后需清除应用数据重设。")
+            if (!registering) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "忘记密码无法找回，请在系统应用设置中清除本应用数据后重新创建。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
         Spacer(Modifier.height(24.dp))

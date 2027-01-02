@@ -1,9 +1,16 @@
 package com.morchid.ecardledger.ui
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -25,10 +32,10 @@ enum class AkAccent(
     VIOLET("藕荷", "VIOLET", Color(0xFF9C8CFF), Color(0xFF150E33)),
     SAKURA("桃粉", "SAKURA", Color(0xFFFF8FB1), Color(0xFF3A0E1C)),
     AMBER("琥珀", "AMBER", Color(0xFFFFC24B), Color(0xFF2A1B00)),
-    GEMINI("星辉", "GEMINI", Color(0xFF8B6EFF), Color(0xFFFFFFFF)),
-    DEEPSEEK("鲸蓝", "DEEPSEEK", Color(0xFF4D6BFE), Color(0xFFFFFFFF)),
-    CHATGPT("极简", "CHATGPT", Color(0xFF10A37F), Color(0xFFFFFFFF)),
-    CLAUDE("暖陶", "CLAUDE", Color(0xFFD97757), Color(0xFFFFFFFF)),
+    GEMINI("星辉", "GEMINI", Color(0xFF6D4DFF), Color.White),
+    DEEPSEEK("鲸蓝", "DEEPSEEK", Color(0xFF3B5BF5), Color.White),
+    CHATGPT("极简", "CHATGPT", Color(0xFF0B7D61), Color.White),
+    CLAUDE("暖陶", "CLAUDE", Color(0xFFB85435), Color.White),
     QWEN("紫穹", "QWEN", Color(0xFF615CED), Color(0xFFFFFFFF)),
     ;
 
@@ -37,10 +44,7 @@ enum class AkAccent(
             entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: AQUA
     }
 
-    /**
-     * 浅色底上，主题色实底要配**深色字**；深色底才用原本的 onAccent。
-     * 否则「琥珀」这种亮黄配浅字会糊成一片。
-     */
+    /** 实底文字由强调色决定，与外层底色无关。 */
     fun onOnAccentSafe(): Color = onAccent
 }
 
@@ -146,18 +150,20 @@ fun EcardLedgerTheme(
     }
 
     MaterialTheme(
+        typography = AkTypography,
         colorScheme = if (base.isLight) {
             lightColorScheme(
                 primary = accent.color,
-                onPrimary = accent.onOnAccentSafe(),
+                onPrimary = Ak.onAccent,
                 primaryContainer = Ak.accent.copy(alpha = 0.18f),
                 onPrimaryContainer = Ak.Text,
                 // 容器色与 surfaceContainer* 全量显式指定，彻底去掉 Material 3 默认淡紫叠色
                 secondary = Ak.Income,
-                onSecondary = Color.White,
+                onSecondary = Color.White.readableOn(Ak.Income),
                 secondaryContainer = Ak.accent.copy(alpha = 0.16f),
                 onSecondaryContainer = Ak.Text,
                 tertiary = Ak.Expense,
+                onTertiary = Color.White.readableOn(Ak.Expense),
                 tertiaryContainer = Ak.Expense.copy(alpha = 0.14f),
                 onTertiaryContainer = Ak.Text,
                 background = Ak.Bg,
@@ -175,21 +181,22 @@ fun EcardLedgerTheme(
                 outline = Ak.LineStrong,
                 outlineVariant = Ak.Line,
                 error = Ak.Expense,
-                onError = Color.White,
+                onError = Color.White.readableOn(Ak.Expense),
                 errorContainer = Ak.Expense.copy(alpha = 0.13f),
                 onErrorContainer = Color(0xFF7A1418),
             )
         } else {
             darkColorScheme(
                 primary = accent.color,
-                onPrimary = accent.onAccent,
+                onPrimary = Ak.onAccent,
                 primaryContainer = Ak.accent.copy(alpha = 0.22f),
                 onPrimaryContainer = Ak.Text,
                 secondary = Ak.Income,
-                onSecondary = Color(0xFF00210F),
+                onSecondary = Color.White.readableOn(Ak.Income),
                 secondaryContainer = Ak.accent.copy(alpha = 0.20f),
                 onSecondaryContainer = Ak.Text,
                 tertiary = Ak.Expense,
+                onTertiary = Color.White.readableOn(Ak.Expense),
                 tertiaryContainer = Ak.Expense.copy(alpha = 0.18f),
                 onTertiaryContainer = Ak.Text,
                 background = Ak.Bg,
@@ -207,11 +214,105 @@ fun EcardLedgerTheme(
                 outline = Ak.LineStrong,
                 outlineVariant = Ak.Line,
                 error = Ak.Expense,
-                onError = Color(0xFF2A0000),
+                onError = Color.White.readableOn(Ak.Expense),
                 errorContainer = Ak.Expense.copy(alpha = 0.22f),
                 onErrorContainer = Color(0xFFFFD6DA),
             )
         },
-        content = content,
+        content = {
+            CompositionLocalProvider(LocalContentColor provides Ak.Text) {
+                content()
+            }
+        },
     )
+}
+
+internal fun contrast(a: Color, b: Color): Float {
+    val x = a.luminance()
+    val y = b.luminance()
+    return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
+}
+
+// Resolve opaque text once per palette change, retaining hue where possible.
+internal fun Color.readableOn(surface: Color): Color {
+    val ink = if (surface.luminance() > 0.179f) Color.Black else Color.White
+    for (step in 0..32) {
+        val candidate = if (step == 0) this else lerp(this, ink, step / 32f)
+        if (contrast(candidate, surface) >= 4.5f) return candidate
+    }
+    return ink
+}
+
+// Resolve opaque text readable on BOTH flat canvas (Bg) and elevated surface (PanelSolid).
+// Dark themes target >= 5.8:1 so tinted text (e.g. lavender on starry navy) stays luminous on translucent surfaces.
+internal fun Color.readableOnBoth(surfaceA: Color, surfaceB: Color): Color {
+    val isLight = surfaceA.luminance() > 0.179f
+    val ink = if (isLight) Color.Black else Color.White
+    val minRatio = if (isLight) 4.5f else 5.8f
+    for (step in 0..32) {
+        val candidate = if (step == 0) this else lerp(this, ink, step / 32f)
+        if (contrast(candidate, surfaceA) >= minRatio && contrast(candidate, surfaceB) >= minRatio) {
+            return candidate
+        }
+    }
+    return ink
+}
+
+// Opaque outline for resting fields only. Text and focus retain the stronger ink.
+internal fun fieldOutline(surface: Color, ink: Color): Color {
+    var low = 0f
+    var high = 1f
+    repeat(10) {
+        val mid = (low + high) / 2
+        if (contrast(lerp(surface, ink, mid), surface) >= 3.05f) high = mid else low = mid
+    }
+    return lerp(surface, ink, high)
+}
+
+internal object AkLayout {
+    val segment get() = RoundedCornerShape(AkRadius.control)
+    val inset = AkSpace.md
+    val pagePadding = AkSpace.lg
+    val sectionGap = AkSpace.xl
+    val dock = 64.dp
+    val touch = 48.dp
+    val gap = AkSpace.sm
+    val rowIcon = 38.dp
+    val rowDividerIndent = 66.dp
+    val outline = 1.dp
+    val amount = TextStyle(
+        fontFeatureSettings = AkNumFeature,
+        platformStyle = AkPlatformTextStyle,
+        lineHeightStyle = AkLineHeightStyle,
+    )
+    val balance = AkType.summaryAmount
+}
+
+internal object AkMotion {
+    const val selection = 160
+    const val value = 240
+    const val progress = 360
+}
+
+object AkRadius {
+    val sheet = 20.dp
+    val card = 10.dp
+    val control = 8.dp
+    val chip = 6.dp
+    val pill = 999.dp
+}
+
+object AkChartPalette {
+    private val warm = listOf(0xFFB85435, 0xFFBB832D, 0xFF648568, 0xFF567A94,
+        0xFF976987, 0xFF32847F, 0xFFA45C64, 0xFF887658).map { Color(it) }
+    private val night = listOf(0xFF70BAEF, 0xFFA794EF, 0xFF65C7AE, 0xFFEA8CA4,
+        0xFFEABA65, 0xFF839CEE, 0xFFE89972, 0xFFADCE85).map { Color(it) }
+    private val day = listOf(0xFF367FB5, 0xFF7166B3, 0xFF278473, 0xFFBF606F,
+        0xFFAB8129, 0xFF546AA3, 0xFFBB6849, 0xFF678943).map { Color(it) }
+
+    val colors get() = when {
+        Ak.base == AkBase.CLAUDE || Ak.visualStyle == AkVisualStyle.CLAUDE -> warm
+        !Ak.base.isLight -> night
+        else -> day
+    }
 }

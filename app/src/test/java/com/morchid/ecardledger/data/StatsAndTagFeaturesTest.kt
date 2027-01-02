@@ -80,7 +80,7 @@ class StatsAndTagFeaturesTest {
         assertEquals("1.2k", formatCompactYuan(1200f))
         assertEquals("2k", formatCompactYuan(2000f))
         assertEquals("1.5w", formatCompactYuan(15000f))
-        assertEquals("-45.5", formatCompactYuan(-45.5f))
+        assertEquals("${com.morchid.ecardledger.ui.AK_MINUS}45.5", formatCompactYuan(-45.5f))
     }
 
     // ------------------------------------------------------------ 2. 余额趋势：校园卡实测 vs 总资产与单账户反推

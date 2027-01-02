@@ -1,20 +1,12 @@
 package com.morchid.ecardledger.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -47,6 +39,7 @@ data class PermissionActions(
     val onDone: () -> Unit = {},
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PermissionsScreen(
     state: UiState,
@@ -64,7 +57,7 @@ fun PermissionsScreen(
 
     Column(
         Modifier
-            .fillMaxSize()
+            .fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
@@ -76,44 +69,53 @@ fun PermissionsScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(8.dp))
-        Card(
-            Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        Spacer(Modifier.height(10.dp))
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Ak.Panel, RoundedCornerShape(AkRadius.control))
+                .padding(12.dp),
         ) {
-            Column(Modifier.padding(12.dp)) {
-                Text(
-                    "已识别机型：${romGuide.systemBadge}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "下方按钮已按当前系统做了直达适配，点进去直接打开开关即可。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (romGuide.needsRestrictedSettings &&
-                    (!state.notificationAccessGranted || !state.accessibilityEnabledInSystem)
+            Text(
+                "已识别机型：${romGuide.systemBadge}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "下方按钮已按当前系统做了直达适配，点进去直接打开开关即可。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (romGuide.needsRestrictedSettings &&
+                (!state.notificationAccessGranted || !state.accessibilityEnabledInSystem)
+            ) {
+                var showRestrictedGuide by remember { mutableStateOf(false) }
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    var showRestrictedGuide by remember { mutableStateOf(false) }
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Text(
+                        "开关灰掉？需先放行「受限设置」",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Ak.accentText,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    )
+                    TextButton(onClick = { showRestrictedGuide = !showRestrictedGuide }) {
                         Text(
-                            "开关灰掉？需先放行「受限设置」",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium,
+                            if (showRestrictedGuide) "收起步骤" else "3 步放行教程",
+                            color = Ak.accentText,
+                            maxLines = 1,
+                            softWrap = false,
                         )
-                        TextButton(onClick = { showRestrictedGuide = !showRestrictedGuide }) {
-                            Text(if (showRestrictedGuide) "收起步骤 ▴" else "3 步放行教程 ▾")
-                        }
+                        AkDisclosure(showRestrictedGuide)
                     }
-                    if (showRestrictedGuide) {
+                }
+                AkExpandableVisibility(showRestrictedGuide) {
+                    Column(Modifier.fillMaxWidth()) {
                         RestrictedSettingsStepsBody(
                             romGuide = romGuide,
                             onTryNotification = actions.onOpenNotificationAccess,
@@ -125,7 +127,8 @@ fun PermissionsScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(20.dp))
+        AkLine()
 
         PermissionItem(
             title = "通知使用权",
@@ -134,13 +137,13 @@ fun PermissionsScreen(
             why = buildString {
                 append("点击后将直接打开「我的账本」通知开关，开启后即可自动记录微信和支付宝收支。")
                 if (romGuide.needsRestrictedSettings) {
-                    append("\n如果开关呈灰色，先点下方无障碍卡片里的「受限设置」放行后再回来打开。")
+                    append("\n如果开关呈灰色，先点下方无障碍栏里的「受限设置」放行后再回来打开。")
                 }
             },
             onOpen = actions.onOpenNotificationAccess,
         )
 
-        Spacer(Modifier.height(12.dp))
+        AkLine()
 
         PermissionItem(
             title = "忽略电池优化",
@@ -156,59 +159,64 @@ fun PermissionsScreen(
             },
         )
 
-        Spacer(Modifier.height(12.dp))
+        AkLine()
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "无障碍读取支付页",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+        Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "无障碍读取支付页",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state.accessibilityConnected || state.accessibilityEnabledInSystem) {
+                        Icon(AppIcons.Check, null, Modifier.size(18.dp), tint = Ak.Income)
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Text(
                         if (state.accessibilityConnected || state.accessibilityEnabledInSystem) {
-                            "✅ 已开启"
+                            "已开启"
                         } else {
                             "可选增强"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (state.accessibilityConnected || state.accessibilityEnabledInSystem) {
-                            MaterialTheme.colorScheme.primary
+                            Ak.accentText
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    buildString {
-                        append("静默补全微信、支付宝的真实商户名、付款方式（写入备注）及红包金额，不读取聊天和密码。\n")
-                        append("开启路径：${romGuide.accessibilityPath}")
-                        if (romGuide.needsRestrictedSettings) {
-                            append("\n受限提示：${romGuide.restrictedSettingsPath}")
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = actions.onOpenAccessibilitySettings) {
-                        Text(
-                            if (state.accessibilityEnabledInSystem) "查看无障碍" else "去开启无障碍",
-                        )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                buildString {
+                    append("静默补全微信、支付宝的真实商户名、付款方式（写入备注）及红包金额，不读取聊天和密码。\n")
+                    append("开启路径：${romGuide.accessibilityPath}")
+                    if (romGuide.needsRestrictedSettings) {
+                        append("\n受限提示：${romGuide.restrictedSettingsPath}")
                     }
-                    TextButton(onClick = actions.onOpenAppDetails) {
-                        Text("受限设置")
-                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = actions.onOpenAccessibilitySettings) {
+                    Text(
+                        if (state.accessibilityEnabledInSystem) "查看无障碍" else "去开启无障碍",
+                    )
+                }
+                TextButton(onClick = actions.onOpenAppDetails) {
+                    Text("受限设置")
                 }
             }
         }
+        AkLine()
 
         Spacer(Modifier.height(24.dp))
 
@@ -235,44 +243,48 @@ private fun PermissionItem(
     extraButtonLabel: String? = null,
     onExtraClick: (() -> Unit)? = null,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (granted) {
+                    Icon(AppIcons.Check, null, Modifier.size(18.dp), tint = Ak.Income)
+                    Spacer(Modifier.width(4.dp))
+                }
                 Text(
                     when {
-                        granted -> "✅ 已开启"
+                        granted -> "已开启"
                         required -> "需要开启"
                         else -> "建议开启"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (granted) {
-                        MaterialTheme.colorScheme.primary
+                        Ak.accentText
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                why,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!granted) {
-                    Button(onClick = onOpen) { Text("去开启") }
-                } else {
-                    TextButton(onClick = onOpen) { Text("查看 / 修改") }
-                }
-                if (extraButtonLabel != null && onExtraClick != null) {
-                    OutlinedButton(onClick = onExtraClick) { Text(extraButtonLabel) }
-                }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            why,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!granted) {
+                Button(onClick = onOpen) { Text("去开启") }
+            } else {
+                TextButton(onClick = onOpen) { Text("查看 / 修改") }
+            }
+            if (extraButtonLabel != null && onExtraClick != null) {
+                OutlinedButton(onClick = onExtraClick) { Text(extraButtonLabel) }
             }
         }
     }

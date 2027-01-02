@@ -1,18 +1,37 @@
 package com.morchid.ecardledger
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+
+import com.morchid.ecardledger.ui.MotionTokens
+import com.morchid.ecardledger.ui.AkRadius
+import com.morchid.ecardledger.ui.AppIcons
+import com.morchid.ecardledger.ui.pressBounce
+import com.morchid.ecardledger.ui.rememberReducedMotion
+import com.morchid.ecardledger.ui.readableOn
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,12 +41,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,13 +71,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -78,6 +89,7 @@ import com.morchid.ecardledger.ui.AkAccent
 import com.morchid.ecardledger.ui.AkBackground
 import com.morchid.ecardledger.ui.AkBase
 import com.morchid.ecardledger.ui.AkToastBanner
+import com.morchid.ecardledger.ui.AkType
 import com.morchid.ecardledger.ui.AssetActions
 import com.morchid.ecardledger.ui.AssetScreen
 import com.morchid.ecardledger.ui.CampusWebLoginDialog
@@ -169,8 +181,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 全面屏：内容画到屏幕边缘，insets 由各页自己留（顶部风景图因此能顶到状态栏下面）
-        enableEdgeToEdge()
+        // 全面屏：内容画到屏幕边缘，透明状态栏/导航栏，insets 由各页自己留（顶部风景图直接铺满状态栏与挖孔区）
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+        )
         // 后台通知/无障碍静默记账写库后自动刷新桌面小组件
         AccessibilityState.registerExternalListener {
             LedgerWidgetProvider.requestUpdate(applicationContext)
@@ -201,13 +222,8 @@ class MainActivity : ComponentActivity() {
 
             val themeBase = AkBase.byName(state.themeBase)
             val view = LocalView.current
-            if (!view.isInEditMode) {
-                SideEffect {
-                    val controller = WindowCompat.getInsetsController(window, view)
-                    controller.isAppearanceLightStatusBars = themeBase.isLight
-                    controller.isAppearanceLightNavigationBars = themeBase.isLight
-                }
-            }
+            // 资产页有顶图且未滑到吸顶态时，风景图铺满状态栏，自动切换为白色状态栏图标；其余页面遵循主题明暗
+            var immersiveHeroStatusBar by remember { mutableStateOf(false) }
 
             EcardLedgerTheme(
                 base = themeBase,
@@ -227,6 +243,18 @@ class MainActivity : ComponentActivity() {
                     val stack = remember { mutableStateListOf<Screen>(Screen.Tabs) }
                     var navForward by remember { mutableStateOf(true) }
                     val current = stack.last()
+                    val useLightStatusBars = if (current is Screen.Tabs && immersiveHeroStatusBar) {
+                        false
+                    } else {
+                        themeBase.isLight
+                    }
+                    if (!view.isInEditMode) {
+                        SideEffect {
+                            val controller = WindowCompat.getInsetsController(window, view)
+                            controller.isAppearanceLightStatusBars = useLightStatusBars
+                            controller.isAppearanceLightNavigationBars = themeBase.isLight
+                        }
+                    }
                     fun push(screen: Screen) {
                         navForward = true
                         stack.add(screen)
@@ -370,23 +398,27 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    val reduced = rememberReducedMotion()
                     AnimatedContent(
                         targetState = current,
                         label = "screen-nav",
                         transitionSpec = {
-                            if (navForward) {
-                                (slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 5 } +
-                                    fadeIn(tween(150))) togetherWith
-                                    (slideOutHorizontally(tween(160)) { -it / 10 } + fadeOut(tween(120)))
+                            if (reduced) {
+                                androidx.compose.animation.EnterTransition.None togetherWith
+                                    androidx.compose.animation.ExitTransition.None
+                            } else if (navForward) {
+                                (slideInHorizontally(tween(220)) { it / 3 } + fadeIn(MotionTokens.EffectsFast)) togetherWith
+                                    (slideOutHorizontally(tween(220)) { -it / 10 } +
+                                        scaleOut(MotionTokens.EffectsStandard, targetScale = 0.97f) + fadeOut(MotionTokens.EffectsStandard))
                             } else {
-                                (slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 6 } +
-                                    fadeIn(tween(150))) togetherWith
-                                    (slideOutHorizontally(tween(160)) { it / 5 } + fadeOut(tween(120)))
+                                (slideInHorizontally(tween(220)) { -it / 10 } +
+                                    scaleIn(MotionTokens.EffectsStandard, initialScale = 0.97f) + fadeIn(MotionTokens.EffectsStandard)) togetherWith
+                                    (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(MotionTokens.EffectsFast))
                             }
                         },
                     ) { screen ->
                     when (screen) {
-                        // ------------------------------------------ 主界面：三个标签
+                        // ------------------------------------------ 主界面：四个标签与记账入口
                         // 真机反馈：**首次进入不要再弹校园卡绑定**。
                         // 现在的路径是「注册 → 权限教学 →（onDone 推入）绑定中心」，
                         // 校园卡登录页只在用户主动去绑定时才出现（见 Screen.CampusBind）。
@@ -399,6 +431,7 @@ class MainActivity : ComponentActivity() {
                                 onConsumeQuickAddRequest = { pendingQuickAdd = false },
                                 pendingTab = pendingMainTab,
                                 onConsumePendingTab = { pendingMainTab = null },
+                                onImmersiveStatusBarChanged = { immersiveHeroStatusBar = it },
                             )
                         }
 
@@ -628,12 +661,18 @@ private fun MainTabs(
     onConsumeQuickAddRequest: () -> Unit = {},
     pendingTab: Int? = null,
     onConsumePendingTab: () -> Unit = {},
+    onImmersiveStatusBarChanged: (Boolean) -> Unit = {},
 ) {
     val pagerState = rememberPagerState(initialPage = TAB_ASSET, pageCount = { 4 })
     val scope = rememberCoroutineScope()
     var showQuickAdd by remember { mutableStateOf(false) }
     var assetEditingEntry by remember { mutableStateOf<LedgerEntry?>(null) }
     var assetPendingDelete by remember { mutableStateOf<LedgerEntry?>(null) }
+    var assetHeroAtTop by remember { mutableStateOf(state.heroImages.isNotEmpty()) }
+
+    LaunchedEffect(pagerState.currentPage, assetHeroAtTop) {
+        onImmersiveStatusBarChanged(pagerState.currentPage == TAB_ASSET && assetHeroAtTop)
+    }
 
     val allTags = remember(state.userTags, state.entries) {
         (state.userTags + state.entries.flatMap { it.tags }).distinct()
@@ -824,7 +863,8 @@ private fun MainTabs(
         bottomBar = {
             AkBottomBar(
                 current = pagerState.currentPage,
-                pagePosition = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                onQuickAdd = { showQuickAdd = true },
+                onAiQuickAdd = { onPush(Screen.AiEntry()) },
                 onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
             )
         },
@@ -842,6 +882,7 @@ private fun MainTabs(
             ) { page ->
                 when (page) {
                     0 -> LedgerScreen(
+                        showLocalAdd = false,
                         state = state,
                         actions = HomeActions(
                             onSync = { viewModel.syncNow() },
@@ -889,7 +930,9 @@ private fun MainTabs(
                         ),
                     )
                     TAB_ASSET -> AssetScreen(
+                        showLocalAdd = false,
                         state = state,
+                        onImmersiveHeroChanged = { assetHeroAtTop = it },
                         actions = AssetActions(
                             onAddHeroImage = viewModel::addHeroImage,
                             onRemoveHeroImage = viewModel::removeHeroImage,
@@ -971,7 +1014,7 @@ private fun MainTabs(
                 exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(160)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 76.dp, bottom = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 toastMessage?.let { text ->
                     AkToastBanner(
@@ -985,78 +1028,49 @@ private fun MainTabs(
     }
 }
 
-/**
- * 底部导航：方舟那套——深色条 + 一条顶线，选中项是主题色字 + 随滑动手势连续跟随的主题色短条。
- */
 @Composable
-private fun AkBottomBar(
+internal fun AkBottomBar(
     current: Int,
-    pagePosition: Float,
+    onQuickAdd: () -> Unit,
+    onAiQuickAdd: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
-    val items = listOf(
-        Triple("流水", "LEDGER", 0),
-        Triple("资产", "ASSETS", TAB_ASSET),
-        Triple("统计", "STATS", TAB_STATS),
-        Triple("我的", "PROFILE", TAB_PROFILE),
-    )
-    val tabCount = items.size
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(Ak.Panel)
-            // 全面屏手势条：底栏要自己留出导航栏高度，否则按钮会被盖住
-            .navigationBarsPadding(),
-    ) {
-        // 顶线：主题色指示条随 HorizontalPager 滑动进度 1:1 连续跟随（Gemini 风格下呈现蓝紫粉极光渐变）
-        val indicatorBrush = Ak.accentBrush
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(Ak.Line)
-                .drawBehind {
-                    val segW = size.width / tabCount.toFloat()
-                    val clampedPos = pagePosition.coerceIn(0f, (tabCount - 1).toFloat())
-                    drawRect(
-                        brush = indicatorBrush,
-                        topLeft = Offset(clampedPos * segW, 0f),
-                        size = Size(segW, size.height),
-                    )
-                },
-        )
-        Row(Modifier.fillMaxWidth()) {
-            items.forEach { (cn, latin, index) ->
-                val selected = index == current
-                val interaction = remember { MutableInteractionSource() }
+    val reduced = rememberReducedMotion()
+    val items = remember {
+        listOf("流水" to AppIcons.NavLedger, "资产" to AppIcons.NavAsset,
+            "统计" to AppIcons.NavStats, "我的" to AppIcons.NavProfile)
+    }
+    Column(Modifier.fillMaxWidth().background(Ak.PanelSolid.copy(alpha = 0.96f)).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Ak.Line))
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            items.forEachIndexed { index, (title, icon) ->
+                if (index == TAB_STATS) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.size(52.dp, 48.dp).clip(RoundedCornerShape(AkRadius.card))
+                                .pressBounce(role = Role.Button, onLongClick = onAiQuickAdd,
+                                    onLongClickLabel = "AI 记一笔", onClick = onQuickAdd)
+                                .background(Ak.accent, RoundedCornerShape(AkRadius.card)),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(AppIcons.Add, "记一笔", tint = Ak.onAccent) }
+                    }
+                }
+                val active = current == index
+                val tint = if (active) Ak.accentText.readableOn(Ak.accent.copy(alpha = 0.10f).compositeOver(Ak.PanelSolid)) else Ak.TextDim
+                val lift by animateFloatAsState(if (active) -2f else 0f, MotionTokens.SpatialFast, label = "tab")
+                val fill by animateColorAsState(Ak.accent.copy(alpha = if (active) 0.10f else 0f),
+                    MotionTokens.EffectsFastColor, label = "selection")
                 Column(
-                    Modifier
-                        .weight(1f)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                        ) { onSelect(index) }
-                        .padding(vertical = 10.dp),
+                    Modifier.weight(1f).padding(horizontal = 3.dp).heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp)).background(fill)
+                        .selectable(active, role = Role.Tab) { onSelect(index) },
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    val labelColor by animateColorAsState(
-                        targetValue = if (selected) Ak.accent else Ak.TextDim,
-                        animationSpec = tween(durationMillis = 220),
-                        label = "tab-color",
-                    )
-                    Text(
-                        cn,
-                        color = labelColor,
-                        fontSize = 14.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        latin,
-                        color = if (selected) Ak.accent.copy(alpha = 0.7f) else Ak.TextFaint,
-                        fontSize = 8.sp,
-                        letterSpacing = 1.6.sp,
-                    )
+                    Icon(icon, null, Modifier.size(22.dp).graphicsLayer {
+                        translationY = if (reduced) 0f else lift.dp.toPx()
+                    }, tint = tint)
+                    Text(title, color = tint, style = AkType.meta, maxLines = 1, softWrap = false)
                 }
             }
         }

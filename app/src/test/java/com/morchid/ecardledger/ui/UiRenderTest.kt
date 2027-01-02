@@ -1,5 +1,17 @@
 package com.morchid.ecardledger.ui
 
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import com.morchid.ecardledger.AkBottomBar
+import com.morchid.ecardledger.data.AutoCategory
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -35,6 +47,66 @@ class UiRenderTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun bottomBarDispatchesIndependentActions() {
+        val calls = mutableListOf<String>()
+        compose.setContent {
+            AkBottomBar(1, { calls += "manual" }, { calls += "ai" }) { calls += it.toString() }
+        }
+        compose.onNodeWithText("资产").assertIsSelected()
+        listOf("流水", "资产", "统计", "我的").forEach { compose.onNodeWithText(it).performClick() }
+        val add = compose.onNodeWithContentDescription("记一笔").assertIsDisplayed()
+        add.performClick()
+        add.performTouchInput { longClick() }
+        compose.runOnIdle { assertEquals(listOf("0", "1", "2", "3", "manual", "ai"), calls) }
+    }
+
+    @Test
+    fun categoryBadgesCoverTree() {
+        assertEquals(12, AutoCategory.TREE.size)
+        compose.setContent {
+            androidx.compose.foundation.layout.Column {
+                AutoCategory.TREE.keys.forEach { CategoryIconBadge("$it/示例") }
+            }
+        }
+        AutoCategory.TREE.keys.forEach { compose.onNodeWithContentDescription(it).assertIsDisplayed() }
+    }
+
+    @Test
+    fun maskingCancelsInFlightAmountSemantics() {
+        val value = androidx.compose.runtime.mutableStateOf("¥1.00")
+        compose.setContent { RealAmountText(value.value) }
+        compose.onNodeWithText("¥1.00").assertIsDisplayed()
+        fun update(text: String) {
+            compose.runOnUiThread {
+                value.value = text
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            compose.mainClock.advanceTimeBy(48)
+            compose.waitForIdle()
+        }
+        compose.mainClock.autoAdvance = false
+        try {
+            update("¥2.00")
+            compose.onNodeWithText("¥2.00").assertExists()
+            update("****")
+            compose.onNodeWithText("****").assertIsDisplayed()
+            compose.onAllNodesWithText("¥1.00", useUnmergedTree = true).assertCountEquals(0)
+            compose.onAllNodesWithText("¥2.00", useUnmergedTree = true).assertCountEquals(0)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun signedYuanPreservesSignAndCents() {
+        assertEquals("${AK_MINUS}¥17.50", formatSignedYuan(1750, false))
+        assertEquals("+¥180.00", formatSignedYuan(18000, true))
+        assertEquals("${AK_MINUS}¥0.01", formatSignedNetYuan(-1))
+        assertEquals("¥0.00", formatSignedNetYuan(0))
+        assertEquals("${AK_MINUS}¥92,233,720,368,547,758.08", formatSignedNetYuan(Long.MIN_VALUE))
+    }
 
     private val card = CardInfo(
         cardName = "本科生卡",
@@ -123,7 +195,7 @@ class UiRenderTest {
         }
         compose.onNodeWithText("还没有记录，点右上角「同步」抓取校园卡流水").assertIsDisplayed()
         compose.onNodeWithText("总资产").assertIsDisplayed()
-        compose.onAllNodesWithText("¥ 137.04").assertCountEquals(2) // 总资产 + 校园卡明细
+        compose.onAllNodesWithText("¥137.04").assertCountEquals(2) // 总资产 + 校园卡明细
     }
 
     @Test
@@ -134,9 +206,9 @@ class UiRenderTest {
             }
         }
         compose.onNodeWithText("总资产").assertIsDisplayed()
-        compose.onAllNodesWithText("¥ 137.04").assertCountEquals(2) // 总资产 + 校园卡明细
+        compose.onAllNodesWithText("¥137.04").assertCountEquals(2) // 总资产 + 校园卡明细
         compose.onNodeWithText("南校区2食堂2楼白案组").assertIsDisplayed()
-        compose.onNodeWithText("-4.00").assertIsDisplayed()
+        compose.onNodeWithText("${AK_MINUS}4.00").assertIsDisplayed()
         compose.onNodeWithText("+200.00").assertIsDisplayed()
         compose.onNodeWithText("共 3 条").assertIsDisplayed()
     }
@@ -163,9 +235,146 @@ class UiRenderTest {
         assert(picked == ("O1" to "购物/日用品")) { "实际回调: $picked" }
     }
 
-    // 注意：这里**故意没有**「点手动记一笔弹出对话框」的用例。
-    // 含输入框的对话框在 Robolectric 下永远达不到 idle（robolectric#7055），
-    // 该对话框只能真机手工验证，详见 AddEntryDialog.kt 的注释。
+    @Test
+    fun ledgerHorizontalSwipeHandsOffToPagerWithoutDeleting() {
+        val data = accountState(entries())
+        val removed = mutableListOf<String>()
+        var currentPage = 0
+        compose.setContent {
+            val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+                initialPage = 0,
+                pageCount = { 2 },
+            )
+            currentPage = pagerState.currentPage
+            EcardLedgerTheme {
+                androidx.compose.foundation.pager.HorizontalPager(state = pagerState) { page ->
+                    if (page == 0) {
+                        LedgerScreen(
+                            data,
+                            HomeActions(
+                                onDelete = { removed += it },
+                                onDeleteWithUndo = { removed += it.orderId },
+                            ),
+                            showLocalAdd = false,
+                        )
+                    } else {
+                        androidx.compose.material3.Text("资产页")
+                    }
+                }
+            }
+        }
+        val item = data.entries.first()
+        compose.onNodeWithText(item.merchant).performTouchInput { swipeLeft() }
+        compose.runOnIdle {
+            assertEquals(1, currentPage)
+            assertEquals(emptyList<String>(), removed)
+        }
+    }
+
+    @Test
+    fun stageTwoTransferAndYesterday() {
+        val calls = mutableListOf<String>()
+        val accounts = accountState(entries()).accounts.take(2)
+        compose.setContent {
+            EcardLedgerTheme {
+                AddEntryDialog(accounts = accounts, onDismiss = {}, onConfirm = { _,_,_,_,_,_ -> error("wrong route") },
+                    onConfirmTransfer = { from, to, value, _, epoch, keep ->
+                        check(System.currentTimeMillis() - epoch in 80_000_000L..90_000_000L)
+                        calls += "$from:$to:$value:$keep"
+                    })
+            }
+        }
+        listOf("转账", "时间", "昨天", "7", "保存").forEach { compose.onNodeWithText(it).performClick() }
+        compose.runOnIdle { assertEquals(listOf("${accounts[0].id}:${accounts[1].id}:7:false"), calls) }
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h560dp-xhdpi")
+    fun stageTwoPinnedAssetsMaskBothCopies() {
+        val hidden = androidx.compose.runtime.mutableStateOf(false)
+        val data = accountState(entries()).copy(loggedIn = false, todayEntries = entries() + entries(),
+            heroImages = listOf(LedgerRepository.GEMINI_HERO_IMAGE),
+            accountBalances = mapOf("campus:csu" to -12_346L, AccountIds.WECHAT to 12_345L))
+        compose.setContent {
+            EcardLedgerTheme {
+                AssetScreen(data.copy(balanceHidden = hidden.value),
+                    AssetActions(onToggleBalanceHidden = { hidden.value = true }), showLocalAdd = false)
+            }
+        }
+        compose.onNodeWithText("${AK_MINUS}¥0.01").assertExists()
+        compose.onNodeWithTag("assetScroll").performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithTag("assetPinned").assertIsDisplayed()
+        compose.onNodeWithContentDescription("隐藏").performClick()
+        compose.onAllNodesWithText("${AK_MINUS}¥0.01", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("-¥0.01", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("0.01", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("123.46", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("显示").assertIsDisplayed()
+    }
+
+    @Test
+    fun ledgerSeparatesFiltersAndOmitsPaymentMetadata() {
+        val sample = entries().first().copy(
+            source = com.morchid.ecardledger.data.EntrySource.NOTIFICATION,
+            note = "测试午餐 · 付款方式：测试卡 · 支付方式：测试卡",
+        )
+        compose.setContent { EcardLedgerTheme { LedgerScreen(accountState(listOf(sample)), showLocalAdd = false) } }
+        val period = compose.onNodeWithText("全部").fetchSemanticsNode().boundsInRoot
+        val account = compose.onNodeWithText("全部账户").fetchSemanticsNode().boundsInRoot
+        check(account.top > period.bottom)
+        compose.onNodeWithText("测试午餐").assertIsDisplayed()
+        listOf("测试卡", " · 通知", " · 支付页").forEach {
+            compose.onAllNodesWithText(it, substring = true, useUnmergedTree = true).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun stageTwoCalendarRemovesPeriods() {
+        compose.setContent { EcardLedgerTheme { LedgerScreen(accountState(entries()), showLocalAdd = false) } }
+        compose.onNodeWithText("日历").performClick()
+        // The weekday header still contains 日, but none of the period chips are actionable.
+        listOf("全部", "日", "月", "年").forEach { compose.onAllNodes(hasText(it) and hasClickAction()).assertCountEquals(0) }
+        compose.onNodeWithText("全部账户").assertExists()
+    }
+
+    @Test
+    fun stageTwoExpenseAndIncome() {
+        val calls = mutableListOf<Triple<String, Boolean, String>>()
+        compose.setContent {
+            EcardLedgerTheme {
+                AddEntryDialog(onDismiss = {}, onConfirm = { _, _, _, _, _, _ -> },
+                    onConfirmTimed = { value, income, _, category, _, _, _, _ ->
+                        calls += Triple(value, income, category)
+                    })
+            }
+        }
+        listOf("1", "2", ".", "5", "学习", "保存并继续", "收入", "工资兼职", "3", "8", "÷", "2").forEach {
+            compose.onNodeWithText(it).performClick()
+        }
+        compose.onNodeWithText("= ¥19.00").assertExists()
+        compose.onNodeWithText("=").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(Triple("12.5", false, "学习"), Triple("19.00", true, "收入/工资兼职")), calls)
+        }
+    }
+
+    @Test
+    fun stageTwoReviewSkipsWithoutWriting() {
+        val queue = entries().take(2).map { it.copy(kind = LedgerRepository.KIND_NEEDS_REVIEW) }
+        var closed = false
+        compose.setContent {
+            EcardLedgerTheme {
+                ReviewBatchDialog(queue, onConfirmEntry = { _, _, _, _ -> error("unexpected save") },
+                    onDeleteEntry = { error("unexpected deletion") }, onDismiss = { closed = true })
+            }
+        }
+        compose.onNodeWithText("跳过").performScrollTo().performClick()
+        compose.onNodeWithText(queue[1].merchant).assertExists()
+        compose.onNodeWithText("关闭").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(true, closed) }
+    }
 
     // ------------------------------------------------------------ 统计页
 
@@ -182,9 +391,9 @@ class UiRenderTest {
         compose.onNodeWithText("收入").assertIsDisplayed()
         compose.onNodeWithText("结余").assertIsDisplayed()
         // 支出 = 4.00 + 13.50 = 17.50；收入 = 200.00；结余 = 182.50
-        compose.onNodeWithText("¥ 17.50").assertIsDisplayed()
-        compose.onNodeWithText("¥ 200.00").assertIsDisplayed()
-        compose.onNodeWithText("¥ 182.50").assertIsDisplayed()
+        compose.onAllNodesWithText("¥17.50")[0].assertIsDisplayed()
+        compose.onNodeWithText("¥200.00").assertIsDisplayed()
+        compose.onNodeWithText("¥182.50").assertIsDisplayed()
         compose.onNodeWithText("每日支出").assertIsDisplayed()
         compose.onNodeWithText("分类占比（仅支出）").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("余额趋势").performScrollTo().assertIsDisplayed()
@@ -220,7 +429,7 @@ class UiRenderTest {
         }
         compose.onNodeWithText("总资产").assertIsDisplayed()
         compose.onNodeWithText("总资产").assertIsDisplayed()
-        compose.onAllNodesWithText("¥ 137.04").assertCountEquals(2) // 总资产 + 校园卡明细
+        compose.onAllNodesWithText("¥137.04").assertCountEquals(2) // 总资产 + 校园卡明细
     }
 
     @Test
@@ -524,13 +733,13 @@ class UiRenderTest {
             EcardLedgerTheme { TestHome(accountState(emptyList())) }
         }
         // accountState：校园卡 137.04 + 微信 123.45（支付宝未启用，不计入）
-        compose.onNodeWithText("¥ 260.49").assertIsDisplayed()
+        compose.onNodeWithText("¥260.49").assertIsDisplayed()
         // 账户名同时出现在「筛选芯片」和「资产明细」里，各 2 处
         compose.onAllNodesWithText("校园卡").assertCountEquals(2)
         compose.onAllNodesWithText("微信").assertCountEquals(2)
         // 未启用的账户两边都不该出现
         compose.onNodeWithText("支付宝").assertDoesNotExist()
-        compose.onNodeWithText("¥ 123.45 · 手动", substring = true).assertExists()
+        compose.onNodeWithText("¥123.45 · 手动", substring = true).assertExists()
     }
 
     @Test
@@ -711,8 +920,8 @@ class UiRenderTest {
         }
         compose.onNodeWithText("功能自检、白名单与排查工具").performScrollTo().performClick()
         compose.onNodeWithText("支付通知的来源白名单").performScrollTo().assertExists()
-        compose.onNodeWithText("微信支付 ×").performScrollTo().assertExists()
-        compose.onNodeWithText("支付宝 ×").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("移除微信支付").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("移除支付宝").performScrollTo().assertExists()
         compose.onNodeWithText("通知诊断").performScrollTo().assertExists()
         compose.onNodeWithText("记录收到的通知与判定结果").performScrollTo().assertExists()
     }
@@ -850,10 +1059,10 @@ class UiRenderTest {
         compose.onNodeWithText("年度").assertExists()
         compose.onNodeWithText("收支趋势").performScrollTo().assertExists()
         compose.onNodeWithText("支出排行").performScrollTo().assertExists()
-        // 点击一级分类「餐饮 ▸」展开二级分类明细
-        compose.onNodeWithText("餐饮 ▸").performScrollTo().performClick()
-        compose.onNodeWithText("↳ 外卖").assertExists()
-        compose.onNodeWithText("↳ 食堂").assertExists()
+        // 点击一级分类「餐饮」展开二级分类明细
+        compose.onNodeWithText("餐饮").performScrollTo().performClick()
+        compose.onNodeWithText("外卖").assertExists()
+        compose.onNodeWithText("食堂").assertExists()
     }
 
     @Test
@@ -893,7 +1102,7 @@ class UiRenderTest {
         compose.onNodeWithText("有消费日均", substring = true).assertExists()
         compose.onNodeWithText("标签支出").performScrollTo().assertExists()
         compose.onNodeWithText("#报销（1 笔）").performScrollTo().assertExists()
-        compose.onNodeWithText("展开各月精确数额 ▾").performScrollTo().performClick()
+        compose.onNodeWithText("展开各月精确数额").performScrollTo().performClick()
         compose.onNodeWithText("月结余").performScrollTo().assertExists()
         compose.onNodeWithText("余额趋势").performScrollTo().assertExists()
         compose.onNodeWithText("期初余额").performScrollTo().assertExists()
@@ -921,8 +1130,8 @@ class UiRenderTest {
             }
         }
         compose.onNodeWithText("分类与自定义标签").performScrollTo().performClick()
-        compose.onNodeWithText("#报销 ×").performScrollTo().performClick()
-        compose.onNodeWithText("娱乐/桌游 ×").performScrollTo().performClick()
+        compose.onNodeWithText("#报销").performScrollTo().performClick()
+        compose.onNodeWithText("娱乐/桌游").performScrollTo().performClick()
         assertEquals("报销", removedTag)
         assertEquals("娱乐/桌游", removedCat)
     }
@@ -1073,7 +1282,6 @@ class UiRenderTest {
             }
         }
         compose.onNodeWithText("绑定中心").assertIsDisplayed()
-        compose.onNodeWithText("BINDINGS").assertIsDisplayed()
         compose.onNodeWithText("返回").assertIsDisplayed()
     }
 
@@ -1085,7 +1293,6 @@ class UiRenderTest {
             }
         }
         compose.onNodeWithText("导入官方账单").assertIsDisplayed()
-        compose.onNodeWithText("BILL IMPORT").assertIsDisplayed()
         compose.onNodeWithText("返回").assertIsDisplayed()
     }
 
@@ -1101,7 +1308,7 @@ class UiRenderTest {
             }
         }
         compose.onNodeWithText("已保存并同步归类 3 条历史账目").assertIsDisplayed()
-        compose.onNodeWithText("×").performClick()
+        compose.onNodeWithContentDescription("关闭").assertIsDisplayed().performClick()
         assertEquals(1, dismissed)
     }
 
@@ -1250,6 +1457,7 @@ class UiRenderTest {
         }
         compose.onNodeWithText("AI 消费洞察").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("本月餐饮支出可控").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("展开详细依据").performScrollTo().performClick()
         compose.onNodeWithText("· 食堂支出稳定").performScrollTo().assertExists()
         compose.onNodeWithText("· 继续保持日常预算").performScrollTo().assertExists()
         compose.onNodeWithText("复制报告").performScrollTo().assertExists()
@@ -1325,7 +1533,7 @@ class UiRenderTest {
         }
         compose.onNodeWithText("AI 智能记账").assertIsDisplayed()
         compose.onNodeWithText("二食堂牛肉面").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("-¥16.50").performScrollTo().assertExists()
+        compose.onNodeWithText("${AK_MINUS}¥16.50").performScrollTo().assertExists()
         compose.onNodeWithText("保存选中的 1 笔账目").performScrollTo().performClick()
         assertEquals(1, savedCount)
     }
@@ -1358,6 +1566,89 @@ class UiRenderTest {
         compose.onNodeWithText("近 7 天").assertExists()
         compose.onNodeWithText("近 30 天").assertExists()
         compose.onNodeWithText("近 30 天餐饮占比 60%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("展开详细依据").performScrollTo().performClick()
         compose.onNodeWithText("· 保持工作日食堂节奏").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun negativeBalanceIsRemovedWhenMasked() {
+        val hidden = androidx.compose.runtime.mutableStateOf(false)
+        val fixture = accountState(emptyList()).copy(
+            accountBalances = mapOf("campus:csu" to -12_346L, AccountIds.WECHAT to 12_345L),
+        )
+        compose.setContent {
+            EcardLedgerTheme {
+                AssetScreen(
+                    state = fixture.copy(balanceHidden = hidden.value),
+                    actions = AssetActions(onToggleBalanceHidden = { hidden.value = true }),
+                )
+            }
+        }
+        compose.onNodeWithText("${AK_MINUS}¥0.01").assertExists()
+        compose.onNodeWithText("隐藏").performClick()
+        compose.onNodeWithText("****").assertExists()
+        compose.onAllNodesWithText("${AK_MINUS}¥0.01", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("-¥0.01", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("0.01", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun ledgerSummaryKeepsSignedCents() {
+        val fixture = accountState(entries().take(2))
+        compose.setContent { EcardLedgerTheme { LedgerScreen(state = fixture) } }
+        compose.onNodeWithText("结余 ${AK_MINUS}¥17.50").assertExists()
+    }
+
+    @Test
+    fun filtersKeepDirectionUntilReset() {
+        val fixture = accountState(entries())
+        compose.setContent { EcardLedgerTheme { LedgerScreen(state = fixture) } }
+        compose.onNodeWithText("+ 记一笔").assertIsDisplayed()
+        compose.onNodeWithText("搜索筛选").performClick()
+        compose.onNodeWithText("仅支出").performClick()
+        compose.onNodeWithText("仅支出").assertIsSelected()
+        compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("结余 ${AK_MINUS}¥17.50"))
+        compose.onNodeWithText("重置筛选").performScrollTo().performClick()
+        compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("结余 +¥182.50"))
+    }
+
+    @Test
+    fun monthStripRetainsSelectionAfterExpand() {
+        val fixture = accountState(entries())
+        compose.setContent { EcardLedgerTheme { LedgerScreen(state = fixture) } }
+        compose.onNodeWithText("月").performClick()
+        compose.onNodeWithText("展开").performClick()
+        compose.onNodeWithText("收起").performClick()
+        compose.onNodeWithText("月").assertIsSelected()
+        compose.onNodeWithText("日").performClick()
+        compose.onNodeWithText("日").assertIsSelected()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h700dp-xhdpi")
+    fun homeShowsFirstEntryAndOneQuickActionAtBothScrollEnds() {
+        val sample = entries()
+        val state = accountState(sample).copy(
+            todayEntries = sample,
+            heroImages = listOf(LedgerRepository.GEMINI_HERO_IMAGE),
+        )
+        var adds = 0
+        var openedAll = false
+        compose.setContent {
+            EcardLedgerTheme(base = AkBase.GEMINI, accent = AkAccent.GEMINI) {
+                AssetScreen(state, AssetActions(
+                    onQuickAdd = { adds++ },
+                    onOpenLedger = { openedAll = it == null },
+                ))
+            }
+        }
+        compose.onNodeWithText("总资产").assertIsDisplayed()
+        compose.onNodeWithText(sample.first().merchant).assertIsDisplayed()
+        compose.onNodeWithText("全部流水 ›").performClick()
+        assertEquals(true, openedAll)
+        compose.onNodeWithText("+ 记一笔").assertIsDisplayed().performClick()
+        compose.onNodeWithText("微信").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("+ 记一笔").assertIsDisplayed().performClick()
+        assertEquals(2, adds)
     }
 }

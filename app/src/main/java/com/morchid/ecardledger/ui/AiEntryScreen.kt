@@ -55,7 +55,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.morchid.ecardledger.data.AmountExpression
 import com.morchid.ecardledger.data.AutoCategory
 import com.morchid.ecardledger.data.GeminiAssistant
@@ -69,9 +68,9 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-enum class AiAssistantTab(val label: String, val latin: String) {
-    QUICK_ENTRY("智能记账", "SMART ENTRY"),
-    RANGE_ANALYSIS("时段账单分析", "RANGE INSIGHT"),
+enum class AiAssistantTab(val label: String) {
+    QUICK_ENTRY("智能记账"),
+    RANGE_ANALYSIS("时段账单分析"),
 }
 
 private enum class DateRangePreset(val label: String) {
@@ -274,8 +273,8 @@ fun AiEntryScreen(
                         Text(
                             tab.label,
                             color = akChipText(selected),
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            style = AkType.control,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
                     }
                 }
@@ -285,26 +284,25 @@ fun AiEntryScreen(
                 Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(AkLayout.pagePadding),
+                verticalArrangement = Arrangement.spacedBy(AkSpace.md),
             ) {
-                // 未配置 API Key 引导
+                // 未配置 API Key 引导（异常状态焦点块）
                 if (!state.geminiConfigured) {
-                    AkPanel(tag = "SETUP REQUIRED", accent = Ak.Warning) {
+                    AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.Warning) {
                         Text(
                             "尚未配置大模型 API Key",
                             color = Ak.Text,
-                            fontSize = 15.sp,
+                            style = AkType.bodyStrong,
                             fontWeight = FontWeight.Bold,
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(AkSpace.sm))
                         Text(
                             "本应用默认纯离线运行。可在「我的 → AI 记账助手」配置 Gemini、DeepSeek、通义千问、Kimi、智谱或任意 OpenAI 兼容 API Key（按服务商独立 Keystore 加密存储）。",
                             color = Ak.TextDim,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
+                            style = AkType.body,
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         Button(onClick = onOpenSettings) {
                             Text("前往配置大模型 API")
                         }
@@ -312,8 +310,9 @@ fun AiEntryScreen(
                 }
 
                 if (activeTab == AiAssistantTab.QUICK_ENTRY) {
-                    // ------------------------------------------------ 模式 1：一句话 / 识小票智能记账
-                    AkPanel(tag = state.geminiModel.uppercase(), accent = Ak.accent) {
+                    // ------------------------------------------------ 模式 1：一句话 / 识小票智能记账（无框直铺输入区）
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(state.geminiModel, color = Ak.TextDim, style = AkType.meta)
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -322,7 +321,7 @@ fun AiEntryScreen(
                             Text(
                                 "输入消费描述或上传小票截图",
                                 color = Ak.Text,
-                                fontSize = 14.sp,
+                                style = AkType.bodyStrong,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
@@ -332,11 +331,10 @@ fun AiEntryScreen(
                                     "OpenAI 兼容"
                                 },
                                 color = Ak.TextFaint,
-                                fontSize = 10.sp,
-                                letterSpacing = 0.8.sp,
+                                style = AkType.meta,
                             )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(AkSpace.sm))
 
                         OutlinedTextField(
                             value = promptText,
@@ -349,14 +347,14 @@ fun AiEntryScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        Spacer(Modifier.height(8.dp))
-                        Text("示例模板（点击填入）", color = Ak.TextFaint, fontSize = 11.sp)
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(AkSpace.sm))
+                        Text("示例模板（点击填入）", color = Ak.TextFaint, style = AkType.meta)
+                        Spacer(Modifier.height(AkSpace.xs))
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                         ) {
                             examples.forEach { sample ->
                                 Box(
@@ -364,20 +362,20 @@ fun AiEntryScreen(
                                         .background(Ak.PanelHigh)
                                         .border(1.dp, Ak.Line)
                                         .clickable(enabled = !state.aiParsing) { promptText = sample }
-                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                                 ) {
                                     Text(
                                         sample.take(18) + if (sample.length > 18) "…" else "",
                                         color = Ak.TextDim,
-                                        fontSize = 11.sp,
+                                        style = AkType.meta,
                                     )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         AkLine()
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
 
                         Row(
                             Modifier.fillMaxWidth(),
@@ -404,19 +402,19 @@ fun AiEntryScreen(
                         }
 
                         if (pickedImageUri != null) {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(AkSpace.sm))
                             if (imageFromSystemShare) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                                 ) {
                                     AkTag("已从系统分享载入截图", color = Ak.accent)
                                 }
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(AkSpace.sm))
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(AkSpace.md),
                             ) {
                                 val bmp = previewBitmap
                                 if (bmp != null) {
@@ -437,19 +435,19 @@ fun AiEntryScreen(
                                         "已附带 1 张图片（发送前仅在内存中压缩，不落盘留存）"
                                     },
                                     color = Ak.TextDim,
-                                    fontSize = 11.sp,
+                                    style = AkType.meta,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
                             if (imageFromSystemShare && !state.geminiConfigured) {
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(AkSpace.sm))
                                 OutlinedButton(onClick = onOpenSettings) {
                                     Text("去配置 AI 识图 Key")
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         Button(
                             onClick = {
                                 dismissKeyboard()
@@ -465,7 +463,7 @@ fun AiEntryScreen(
                                     strokeWidth = 2.dp,
                                     color = Ak.onAccent,
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(AkSpace.sm))
                                 Text("正在由 AI 解析…")
                             } else {
                                 Text("开始 AI 解析")
@@ -473,15 +471,15 @@ fun AiEntryScreen(
                         }
 
                         state.aiParseError?.let { err ->
-                            Spacer(Modifier.height(8.dp))
-                            Text(err, color = Ak.Expense, fontSize = 12.sp)
+                            Spacer(Modifier.height(AkSpace.sm))
+                            Text(err, color = Ak.Expense, style = AkType.body)
                         }
                     }
 
-                    // 解析结果预览、就地微调与勾选入账
+                    // 解析结果预览、就地微调与勾选入账（结果生成后成为本屏唯一焦点块）
                     if (editableEntries.isNotEmpty()) {
                         val chosen = editableEntries.filter { it.id in selectedIds }
-                        AkPanel(tag = "PREVIEW · ${editableEntries.size} ITEMS", accent = Ak.Income) {
+                        AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.Income) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -490,7 +488,7 @@ fun AiEntryScreen(
                                 Text(
                                     "核对识别结果（已选 ${chosen.size}/${editableEntries.size} 笔）",
                                     color = Ak.Text,
-                                    fontSize = 14.sp,
+                                    style = AkType.bodyStrong,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 TextButton(
@@ -504,17 +502,17 @@ fun AiEntryScreen(
                                 ) {
                                     Text(
                                         if (chosen.size == editableEntries.size) "取消全选" else "全选",
-                                        fontSize = 12.sp,
+                                        style = AkType.metaStrong,
                                     )
                                 }
                             }
 
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(AkSpace.sm))
                             editableEntries.forEachIndexed { idx, item ->
                                 if (idx > 0) {
-                                    Spacer(Modifier.height(6.dp))
+                                    Spacer(Modifier.height(AkSpace.sm))
                                     AkLine()
-                                    Spacer(Modifier.height(6.dp))
+                                    Spacer(Modifier.height(AkSpace.sm))
                                 }
                                 val checked = item.id in selectedIds
                                 val isEditing = editingEntryId == item.id
@@ -525,7 +523,7 @@ fun AiEntryScreen(
                                             .clickable {
                                                 selectedIds = if (checked) selectedIds - item.id else selectedIds + item.id
                                             }
-                                            .padding(vertical = 4.dp),
+                                            .padding(vertical = AkSpace.xs),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Checkbox(
@@ -543,18 +541,17 @@ fun AiEntryScreen(
                                                 Text(
                                                     item.merchant,
                                                     color = Ak.Text,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    style = AkType.bodyStrong,
                                                     modifier = Modifier.weight(1f),
                                                 )
-                                                Text(
-                                                    (if (item.isIncome) "+¥" else "-¥") + item.amountYuanText,
+                                                AkFormattedAmount(
+                                                    cents = item.amountCents,
+                                                    role = AkAmountRole.ACCOUNT_BALANCE,
+                                                    signMode = if (item.isIncome) AkAmountSignMode.INCOME else AkAmountSignMode.EXPENSE,
                                                     color = if (item.isIncome) Ak.Income else Ak.Expense,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.Bold,
                                                 )
                                             }
-                                            Spacer(Modifier.height(2.dp))
+                                            Spacer(Modifier.height(AkSpace.xs))
                                             val metaParts = buildList {
                                                 add(item.category)
                                                 if (item.accountLabel.isNotBlank()) add(item.accountLabel)
@@ -568,19 +565,19 @@ fun AiEntryScreen(
                                                 Text(
                                                     metaParts.joinToString(" · "),
                                                     color = Ak.TextDim,
-                                                    fontSize = 11.sp,
+                                                    style = AkType.meta,
                                                     modifier = Modifier.weight(1f),
                                                 )
                                                 TextButton(
                                                     onClick = {
                                                         editingEntryId = if (isEditing) null else item.id
                                                     },
-                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                                    contentPadding = PaddingValues(horizontal = AkSpace.sm, vertical = 0.dp),
                                                 ) {
                                                     Text(
                                                         if (isEditing) "收起" else "微调",
-                                                        color = Ak.accent,
-                                                        fontSize = 11.sp,
+                                                        color = Ak.accentText,
+                                                        style = AkType.metaStrong,
                                                     )
                                                 }
                                             }
@@ -589,37 +586,37 @@ fun AiEntryScreen(
                                                     if (item.note.isNotBlank()) add(item.note)
                                                     item.tags.forEach { add("#$it") }
                                                 }.joinToString("  ")
-                                                Text(extra, color = Ak.TextFaint, fontSize = 11.sp)
+                                                Text(extra, color = Ak.TextFaint, style = AkType.meta)
                                             }
                                         }
                                     }
 
                                     // 入账前就地微调面板（修改收支方向 / 商户 / 金额 / 账户 / 分类）
-                                    if (isEditing) {
+                                    AkExpandableVisibility(isEditing) {
                                         var amountDraft by remember(item.id) { mutableStateOf(item.amountYuanText) }
                                         Column(
                                             Modifier
                                                 .fillMaxWidth()
-                                                .padding(start = 12.dp, end = 4.dp, bottom = 6.dp)
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .padding(start = AkSpace.md, end = AkSpace.xs, bottom = AkSpace.sm)
+                                                .clip(RoundedCornerShape(AkRadius.card))
                                                 .background(Ak.PanelHigh)
-                                                .border(1.dp, Ak.Line, RoundedCornerShape(10.dp))
-                                                .padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                .border(1.dp, Ak.Line, RoundedCornerShape(AkRadius.card))
+                                                .padding(AkSpace.md),
+                                            verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
                                         ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(AkSpace.sm)) {
                                                 FilterChip(
                                                     selected = !item.isIncome,
                                                     onClick = { updateCandidate(item.id) { it.copy(isIncome = false) } },
-                                                    label = { Text("支出", fontSize = 11.sp) },
+                                                    label = { Text("支出", style = AkType.metaStrong) },
                                                 )
                                                 FilterChip(
                                                     selected = item.isIncome,
                                                     onClick = { updateCandidate(item.id) { it.copy(isIncome = true) } },
-                                                    label = { Text("收入", fontSize = 11.sp) },
+                                                    label = { Text("收入", style = AkType.metaStrong) },
                                                 )
                                             }
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(AkSpace.sm)) {
                                                 OutlinedTextField(
                                                     value = item.merchant,
                                                     onValueChange = { v ->
@@ -645,10 +642,10 @@ fun AiEntryScreen(
                                                 )
                                             }
                                             if (enabledAccounts.isNotEmpty()) {
-                                                Text("账户", color = Ak.TextDim, fontSize = 11.sp)
+                                                Text("账户", color = Ak.TextDim, style = AkType.meta)
                                                 FlowRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                                                    verticalArrangement = Arrangement.spacedBy(AkSpace.xs),
                                                 ) {
                                                     enabledAccounts.forEach { acc ->
                                                         FilterChip(
@@ -658,15 +655,15 @@ fun AiEntryScreen(
                                                                     it.copy(accountId = acc.id, accountLabel = acc.name)
                                                                 }
                                                             },
-                                                            label = { Text(acc.name, fontSize = 11.sp) },
+                                                            label = { Text(acc.name, style = AkType.metaStrong) },
                                                         )
                                                     }
                                                 }
                                             }
-                                            Text("一级分类", color = Ak.TextDim, fontSize = 11.sp)
+                                            Text("一级分类", color = Ak.TextDim, style = AkType.meta)
                                             FlowRow(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                                                verticalArrangement = Arrangement.spacedBy(AkSpace.xs),
                                             ) {
                                                 topCategories.forEach { cat ->
                                                     val top = AutoCategory.topLevel(item.category)
@@ -675,7 +672,7 @@ fun AiEntryScreen(
                                                         onClick = {
                                                             updateCandidate(item.id) { it.copy(category = cat) }
                                                         },
-                                                        label = { Text(cat, fontSize = 11.sp) },
+                                                        label = { Text(cat, style = AkType.metaStrong) },
                                                     )
                                                 }
                                             }
@@ -684,7 +681,7 @@ fun AiEntryScreen(
                                 }
                             }
 
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(AkSpace.md))
                             Button(
                                 onClick = {
                                     onSaveEntries(chosen)
@@ -701,63 +698,62 @@ fun AiEntryScreen(
                         }
                     }
                 } else {
-                    // ------------------------------------------------ 模式 2：自定义时间段已有账单 AI 分析
-                    AkPanel(tag = "RANGE ANALYSIS", accent = Ak.accent) {
+                    // ------------------------------------------------ 模式 2：自定义时间段已有账单 AI 分析（无框直铺输入区）
+                    Column(Modifier.fillMaxWidth()) {
                         Text(
                             "选择要分析的账单时间段",
                             color = Ak.Text,
-                            fontSize = 14.sp,
+                            style = AkType.bodyStrong,
                             fontWeight = FontWeight.Bold,
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(AkSpace.xs))
                         Text(
                             "仅发送该时段内脱敏后的分类/商户汇总统计（自动排除内部转账与待确认，绝不上传原始通知与密码）。",
                             color = Ak.TextDim,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
+                            style = AkType.meta,
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
 
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
                         ) {
                             DateRangePreset.entries.forEach { preset ->
                                 FilterChip(
                                     selected = activePreset == preset,
                                     onClick = { applyPreset(preset) },
-                                    label = { Text(preset.label, fontSize = 12.sp) },
+                                    label = { Text(preset.label, style = AkType.metaStrong) },
                                 )
                             }
                         }
 
                         if (enabledAccounts.size >= 2) {
-                            Spacer(Modifier.height(8.dp))
-                            Text("账户范围", color = Ak.TextDim, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(AkSpace.sm))
+                            Text("账户范围", color = Ak.TextDim, style = AkType.metaStrong)
+                            Spacer(Modifier.height(AkSpace.xs))
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                                verticalArrangement = Arrangement.spacedBy(AkSpace.xs),
                             ) {
                                 FilterChip(
                                     selected = selectedRangeAccountId == null,
                                     onClick = { selectedRangeAccountId = null },
-                                    label = { Text("全部账户", fontSize = 11.sp) },
+                                    label = { Text("全部账户", style = AkType.metaStrong) },
                                 )
                                 enabledAccounts.forEach { acc ->
                                     FilterChip(
                                         selected = selectedRangeAccountId == acc.id,
                                         onClick = { selectedRangeAccountId = acc.id },
-                                        label = { Text(acc.name, fontSize = 11.sp) },
+                                        label = { Text(acc.name, style = AkType.metaStrong) },
                                     )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                         ) {
                             OutlinedTextField(
                                 value = startDateText,
@@ -785,35 +781,34 @@ fun AiEntryScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         // 实时区间汇总预览条
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(AkRadius.control))
                                 .background(Ak.PanelHigh)
-                                .border(1.dp, Ak.Line, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .border(1.dp, Ak.Line, RoundedCornerShape(AkRadius.control))
+                                .padding(horizontal = AkSpace.md, vertical = AkSpace.sm),
                         ) {
                             if (rangePreviewEntries == null) {
                                 Text(
                                     "请输入合法的起止日期（格式 yyyy-MM-dd，且开始不晚于结束）",
                                     color = Ak.Expense,
-                                    fontSize = 11.sp,
+                                    style = AkType.meta,
                                 )
                             } else {
                                 val exp = rangePreviewEntries.filter { !it.isIncome }.sumOf { it.amountCents }
                                 val inc = rangePreviewEntries.filter { it.isIncome }.sumOf { it.amountCents }
                                 Text(
-                                    "区间命中 ${rangePreviewEntries.size} 笔有效收支 · 支出 ¥${String.format(Locale.CHINA, "%.2f", exp / 100.0)} · 收入 ¥${String.format(Locale.CHINA, "%.2f", inc / 100.0)}",
+                                    "区间命中 ${rangePreviewEntries.size} 笔有效收支 · 支出 ${formatCurrencyUnsigned(exp)} · 收入 ${formatCurrencyUnsigned(inc)}",
                                     color = Ak.Text,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    style = AkType.metaStrong,
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         OutlinedTextField(
                             value = customQuestion,
                             onValueChange = { customQuestion = it },
@@ -824,12 +819,12 @@ fun AiEntryScreen(
                             enabled = !state.aiRangeLoading,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(AkSpace.sm))
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                         ) {
                             questionExamples.forEach { q ->
                                 Box(
@@ -837,18 +832,18 @@ fun AiEntryScreen(
                                         .background(Ak.PanelHigh)
                                         .border(1.dp, Ak.Line)
                                         .clickable(enabled = !state.aiRangeLoading) { customQuestion = q }
-                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        .padding(horizontal = AkSpace.sm, vertical = AkSpace.xs),
                                 ) {
                                     Text(
                                         q.take(16) + if (q.length > 16) "…" else "",
                                         color = Ak.TextDim,
-                                        fontSize = 11.sp,
+                                        style = AkType.meta,
                                     )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         Button(
                             onClick = {
                                 dismissKeyboard()
@@ -869,7 +864,7 @@ fun AiEntryScreen(
                                     strokeWidth = 2.dp,
                                     color = Ak.onAccent,
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(AkSpace.sm))
                                 Text("正在分析该时段账单…")
                             } else {
                                 Text("开始 AI 账单分析")
@@ -877,13 +872,17 @@ fun AiEntryScreen(
                         }
 
                         state.aiRangeError?.let { err ->
-                            Spacer(Modifier.height(8.dp))
-                            Text(err, color = Ak.Expense, fontSize = 12.sp)
+                            Spacer(Modifier.height(AkSpace.sm))
+                            Text(err, color = Ak.Expense, style = AkType.body)
                         }
                     }
 
                     state.aiRangeInsight?.let { insight ->
-                        AkPanel(tag = state.aiRangeLabel.ifBlank { "INSIGHT" }, accent = Ak.Income) {
+                        var showRangeEvidence by remember(insight) { mutableStateOf(false) }
+                        AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.Income) {
+                            if (state.aiRangeLabel.isNotBlank()) {
+                                Text(state.aiRangeLabel, color = Ak.TextDim, style = AkType.meta)
+                            }
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -897,11 +896,11 @@ fun AiEntryScreen(
                                         style = if (Ak.isBrandStyle) Ak.visualStyle else AkVisualStyle.GEMINI,
                                         size = 15.dp,
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(AkSpace.sm))
                                     Text(
                                         insight.headline,
                                         color = Ak.Text,
-                                        fontSize = 15.sp,
+                                        style = AkType.bodyStrong,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
@@ -913,38 +912,62 @@ fun AiEntryScreen(
                                         onCopiedReport()
                                     },
                                 ) {
-                                    Text("复制报告", color = Ak.accent, fontSize = 11.sp)
+                                    Text("复制报告", color = Ak.accentText, style = AkType.metaStrong)
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(AkSpace.sm))
                             Text(
                                 insight.summary,
                                 color = Ak.TextDim,
-                                fontSize = 12.sp,
-                                lineHeight = 19.sp,
+                                style = AkType.body,
                             )
-                            if (insight.highlights.isNotEmpty()) {
-                                Spacer(Modifier.height(10.dp))
-                                Text("消费特点", color = Ak.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(4.dp))
-                                insight.highlights.forEach { item ->
-                                    Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
+                            val hasRangeEvidence = insight.highlights.isNotEmpty() ||
+                                insight.warnings.isNotEmpty() ||
+                                insight.suggestions.isNotEmpty()
+                            if (hasRangeEvidence) {
+                                Spacer(Modifier.height(AkSpace.sm))
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showRangeEvidence = !showRangeEvidence }
+                                        .padding(vertical = AkSpace.sm),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        if (showRangeEvidence) "收起详细依据" else "展开详细依据",
+                                        color = Ak.accentText,
+                                        style = AkType.control,
+                                    )
+                                    AkDisclosure(showRangeEvidence)
                                 }
-                            }
-                            if (insight.warnings.isNotEmpty()) {
-                                Spacer(Modifier.height(8.dp))
-                                Text("留意提醒", color = Ak.Warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(4.dp))
-                                insight.warnings.forEach { item ->
-                                    Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
-                                }
-                            }
-                            if (insight.suggestions.isNotEmpty()) {
-                                Spacer(Modifier.height(8.dp))
-                                Text("实用建议", color = Ak.Income, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(4.dp))
-                                insight.suggestions.forEach { item ->
-                                    Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
+                                AkExpandableVisibility(showRangeEvidence) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        if (insight.highlights.isNotEmpty()) {
+                                            Spacer(Modifier.height(AkSpace.sm))
+                                            Text("消费特点", color = Ak.accentText, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                                            Spacer(Modifier.height(AkSpace.xs))
+                                            insight.highlights.forEach { item ->
+                                                Text("· $item", color = Ak.Text, style = AkType.body)
+                                            }
+                                        }
+                                        if (insight.warnings.isNotEmpty()) {
+                                            Spacer(Modifier.height(AkSpace.sm))
+                                            Text("留意提醒", color = Ak.Warning, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                                            Spacer(Modifier.height(AkSpace.xs))
+                                            insight.warnings.forEach { item ->
+                                                Text("· $item", color = Ak.Text, style = AkType.body)
+                                            }
+                                        }
+                                        if (insight.suggestions.isNotEmpty()) {
+                                            Spacer(Modifier.height(AkSpace.sm))
+                                            Text("实用建议", color = Ak.Income, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                                            Spacer(Modifier.height(AkSpace.xs))
+                                            insight.suggestions.forEach { item ->
+                                                Text("· $item", color = Ak.Text, style = AkType.body)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

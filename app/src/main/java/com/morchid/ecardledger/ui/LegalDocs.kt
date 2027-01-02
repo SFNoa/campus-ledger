@@ -17,9 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -100,9 +98,9 @@ fun LegalDialog(doc: LegalDoc, onDismiss: () -> Unit) {
                 } else {
                     body.forEach { line ->
                         when (line.level) {
-                            1 -> Text(line.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            2 -> Text(line.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            3 -> Text(line.text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            1 -> Text(line.text, style = AkType.sectionTitle)
+                            2 -> Text(line.text, style = AkType.bodyStrong)
+                            3 -> Text(line.text, style = AkType.control)
                             else -> Text(
                                 line.text,
                                 style = MaterialTheme.typography.bodySmall,

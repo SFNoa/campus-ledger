@@ -1,19 +1,11 @@
 package com.morchid.ecardledger.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,9 +32,6 @@ import com.morchid.ecardledger.data.PaymentAccountMatcher
 import java.util.Locale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -118,23 +107,16 @@ fun BindingCenterScreen(
                 .padding(16.dp),
         ) {
             (state.error ?: state.message)?.let { text ->
-                Card(
+                AkFocusBlock(
                     Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (state.error != null) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        },
-                    ),
+                        .padding(bottom = 14.dp),
+                    tone = if (state.error != null) Ak.Expense else Ak.accent,
+                    contentPadding = 12.dp,
                 ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(text, style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(6.dp))
-                        TextButton(onClick = actions.onDismissNotice) { Text("知道了") }
-                    }
+                    Text(text, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = actions.onDismissNotice) { Text("知道了") }
                 }
             }
 
@@ -144,11 +126,11 @@ fun BindingCenterScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
+            AkLine()
 
-            // ------------------------------------------------ 校园卡
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
+            // ------------------------------------------------ 校园卡（画布直铺）
+            Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
                     Text(
                         "校园卡" + if (state.schoolName.isNotEmpty()) " · ${state.schoolName}" else "",
                         style = MaterialTheme.typography.titleMedium,
@@ -162,23 +144,31 @@ fun BindingCenterScreen(
                             state.schoolCustom -> "自定义院校"
                             else -> "标准模板"
                         }
-                        Text(
-                            "✅ 已绑定：" + state.username.ifBlank { "网页登录会话" } + "（$badge）",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(AppIcons.Check, null, Modifier.size(18.dp), tint = Ak.Income)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "已绑定：" + state.username.ifBlank { "网页登录会话" } + "（$badge）",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                         val cardStatus = state.cardStatus
                         if (cardStatus.frozen || cardStatus.lost) {
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                buildString {
-                                    append("⚠️ 校园卡当前状态：")
-                                    if (cardStatus.frozen) append("已冻结 ")
-                                    if (cardStatus.lost) append("已挂失")
-                                }.trim(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.Medium,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(AppIcons.Warning, null, Modifier.size(18.dp), tint = Ak.Expense)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    buildString {
+                                        append("校园卡当前状态：")
+                                        if (cardStatus.frozen) append("已冻结 ")
+                                        if (cardStatus.lost) append("已挂失")
+                                    }.trim(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
                         if (cardStatus.pendingBalanceCents > 0L) {
                             Spacer(Modifier.height(4.dp))
@@ -186,7 +176,7 @@ fun BindingCenterScreen(
                                 "待圈存 / 过渡余额：¥" + yuanText(cardStatus.pendingBalanceCents) +
                                     "（刷卡贴机后自动到账）",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = Ak.accentText,
                             )
                         }
                         Spacer(Modifier.height(4.dp))
@@ -246,6 +236,7 @@ fun BindingCenterScreen(
                                     actions.onClearSchoolProbe()
                                     showCustomSchoolEditor = !showCustomSchoolEditor
                                 },
+                                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Ak.accentText),
                             ) {
                                 Text(if (showCustomSchoolEditor) "收起自定义表单" else "自定义院校")
                             }
@@ -269,42 +260,43 @@ fun BindingCenterScreen(
                             )
                         }
                     }
+            }
+
+            AkExpandableVisibility(showCustomSchoolEditor) {
+                Column(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(12.dp))
+                    CustomSchoolEditorCard(
+                        initial = editingSchool,
+                        probeLoading = state.schoolProbeLoading,
+                        probeResult = state.schoolProbeResult,
+                        onProbe = actions.onProbeSchool,
+                        onImportJson = { raw ->
+                            val imported = actions.onImportCustomSchoolJson(raw)
+                            if (imported != null) {
+                                showCustomSchoolEditor = false
+                                editingSchool = null
+                            }
+                        },
+                        onSaveAndLogin = { profile ->
+                            val saved = actions.onSaveCustomSchool(profile, true)
+                            if (saved != null) {
+                                showCustomSchoolEditor = false
+                                editingSchool = null
+                                actions.onAddSchool(saved.id)
+                            }
+                        },
+                        onCancel = {
+                            showCustomSchoolEditor = false
+                            editingSchool = null
+                            actions.onClearSchoolProbe()
+                        },
+                    )
                 }
             }
 
-            if (showCustomSchoolEditor) {
-                Spacer(Modifier.height(12.dp))
-                CustomSchoolEditorCard(
-                    initial = editingSchool,
-                    probeLoading = state.schoolProbeLoading,
-                    probeResult = state.schoolProbeResult,
-                    onProbe = actions.onProbeSchool,
-                    onImportJson = { raw ->
-                        val imported = actions.onImportCustomSchoolJson(raw)
-                        if (imported != null) {
-                            showCustomSchoolEditor = false
-                            editingSchool = null
-                        }
-                    },
-                    onSaveAndLogin = { profile ->
-                        val saved = actions.onSaveCustomSchool(profile, true)
-                        if (saved != null) {
-                            showCustomSchoolEditor = false
-                            editingSchool = null
-                            actions.onAddSchool(saved.id)
-                        }
-                    },
-                    onCancel = {
-                        showCustomSchoolEditor = false
-                        editingSchool = null
-                        actions.onClearSchoolProbe()
-                    },
-                )
-            }
+            AkLine()
 
-            Spacer(Modifier.height(12.dp))
-
-            // ------------------------------------------------ 微信 / 支付宝
+            // ------------------------------------------------ 微信 / 支付宝（画布直铺）
             ChannelCard(
                 title = "微信",
                 accountId = AccountIds.WECHAT,
@@ -313,7 +305,7 @@ fun BindingCenterScreen(
                 actions = actions,
                 balanceInputs = balanceInputs,
             )
-            Spacer(Modifier.height(12.dp))
+            AkLine()
             ChannelCard(
                 title = "支付宝",
                 accountId = AccountIds.ALIPAY,
@@ -323,7 +315,7 @@ fun BindingCenterScreen(
                 balanceInputs = balanceInputs,
             )
 
-            Spacer(Modifier.height(16.dp))
+            AkLine()
 
             // ------------------------------------------------ 自定义多账户（现金 / 银行卡 / 花呗等）
             CustomAccountsSection(
@@ -332,36 +324,30 @@ fun BindingCenterScreen(
                 balanceInputs = balanceInputs,
             )
 
-            Spacer(Modifier.height(16.dp))
+            AkLine()
 
             val detectedRom = remember { DeviceRomGuide.detectCurrent() }
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                ),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(
-                        "自动记账权限状态（${detectedRom.shortLabel}）",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "通知使用权：" + (if (state.notificationAccessGranted) "已开启" else "未开启") +
-                            " · 无障碍增强：" + (if (state.accessibilityConnected) "运行中" else "未开启") +
-                            " · 电池优化：" + (if (state.batteryExempt) "已豁免" else "建议开启"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = actions.onOpenNotificationSetup,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("自动记账权限与本机教程")
-                    }
+            Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+                Text(
+                    "自动记账权限状态（${detectedRom.shortLabel}）",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "通知使用权：" + (if (state.notificationAccessGranted) "已开启" else "未开启") +
+                        " · 无障碍增强：" + (if (state.accessibilityConnected) "运行中" else "未开启") +
+                        " · 电池优化：" + (if (state.batteryExempt) "已豁免" else "建议开启"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = actions.onOpenNotificationSetup,
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Ak.accentText),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("自动记账权限与本机教程")
                 }
             }
 
@@ -384,77 +370,81 @@ private fun ChannelCard(
     val on = account?.enabled == true
     val dismissKeyboard = rememberDismissKeyboard()
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Switch(checked = on, onCheckedChange = { actions.onToggleChannel(type, it) })
+    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Switch(checked = on, onCheckedChange = { actions.onToggleChannel(type, it) })
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (on) {
+                Icon(AppIcons.Check, null, Modifier.size(18.dp), tint = Ak.Income)
+                Spacer(Modifier.width(6.dp))
             }
-            Spacer(Modifier.height(4.dp))
             Text(
                 if (on) {
-                    "✅ 已开启：自动监听${title}支付通知并入账"
+                    "已开启：自动监听${title}支付通知并入账"
                 } else {
                     "未开启。打开开关并授权通知权限后，自动记录${title}收支。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
 
-            if (on) {
-                Spacer(Modifier.height(12.dp))
+        if (on) {
+            Spacer(Modifier.height(12.dp))
 
-                // 当前余额 = 快照 + 快照之后的流水。
-                // 老实现只存了快照，所以流水进进出出、余额纹丝不动（真机反馈过）。
-                val snapshot = account?.balanceCents ?: 0L
-                val current = state.accountBalances[accountId] ?: snapshot
+            // 当前余额 = 快照 + 快照之后的流水。
+            // 老实现只存了快照，所以流水进进出出、余额纹丝不动（真机反馈过）。
+            val snapshot = account?.balanceCents ?: 0L
+            val current = state.accountBalances[accountId] ?: snapshot
+            Text(
+                "当前余额 ¥" + yuanText(current),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (current != snapshot) {
                 Text(
-                    "当前余额 ¥" + yuanText(current),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                if (current != snapshot) {
-                    Text(
-                        "按上次保存的余额 ¥" + yuanText(snapshot) + " 加减后续流水自动算出",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = balanceInputs[accountId] ?: yuanText(current),
-                        onValueChange = { balanceInputs[accountId] = it },
-                        label = { Text("$title 余额（元）") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(onClick = {
-                        actions.onSetBalance(
-                            accountId,
-                            balanceInputs[accountId] ?: yuanText(current),
-                        )
-                        balanceInputs.remove(accountId)
-                        // 提交后收键盘（输入框不会自己失焦）
-                        dismissKeyboard()
-                    }) { Text("保存") }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "填入当前在${title}里看到的实际余额即可，之后每笔收支都会自动加减，无需反复修改。",
+                    "按上次保存的余额 ¥" + yuanText(snapshot) + " 加减后续流水自动算出",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = balanceInputs[accountId] ?: yuanText(current),
+                    onValueChange = { balanceInputs[accountId] = it },
+                    label = { Text("$title 余额（元）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = {
+                    actions.onSetBalance(
+                        accountId,
+                        balanceInputs[accountId] ?: yuanText(current),
+                    )
+                    balanceInputs.remove(accountId)
+                    // 提交后收键盘（输入框不会自己失焦）
+                    dismissKeyboard()
+                }) { Text("保存") }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "填入当前在${title}里看到的实际余额即可，之后每笔收支都会自动加减，无需反复修改。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -479,96 +469,100 @@ private fun CustomAccountsSection(
     var ruleInput by remember { mutableStateOf("") }
     val dismissKeyboard = rememberDismissKeyboard()
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "自定义账户",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            TextButton(
+                onClick = { adding = !adding },
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = Ak.accentText),
             ) {
-                Text(
-                    "自定义账户",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(onClick = { adding = !adding }) {
-                    Text(if (adding) "收起" else "+ 新增账户")
-                }
+                Text(if (adding) "收起" else "+ 新增账户")
             }
+        }
             Text(
                 "添加银行卡（如「招行储蓄卡(1234)」「建行信用卡 5678」）、花呗或现金。微信/支付宝付款识别到对应银行和尾号时，会自动归入该账户并同步扣减余额。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (adding) {
-                Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf("招商银行储蓄卡()", "建设银行储蓄卡()", "花呗", "信用卡()", "现金").forEach { preset ->
-                        OutlinedButton(
-                            onClick = { newName = preset },
-                        ) { Text(preset.removeSuffix("()")) }
+            AkExpandableVisibility(adding) {
+                Column {
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("招商银行储蓄卡()", "建设银行储蓄卡()", "花呗", "信用卡()", "现金").forEach { preset ->
+                            OutlinedButton(
+                                onClick = { newName = preset },
+                            ) { Text(preset.removeSuffix("()")) }
+                        }
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("账户名称") },
-                    placeholder = { Text("例如：招行储蓄卡(1234) / 花呗 / 现金") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = newMatchRule,
-                    onValueChange = { newMatchRule = it },
-                    label = { Text("自动匹配银行与尾号（选填）") },
-                    placeholder = { Text("名称已写银行和尾号可留空；别名账户可填如：招商银行 1234") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val previewDesc = PaymentAccountMatcher.describeAccountMatch(newName, newMatchRule)
-                if (previewDesc != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "✓ 将自动匹配微信/支付宝付款方式：$previewDesc",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
-                        value = newBalance,
-                        onValueChange = { newBalance = it },
-                        label = { Text("初始余额（元）") },
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("账户名称") },
+                        placeholder = { Text("例如：招行储蓄卡(1234) / 花呗 / 现金") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    Button(
-                        onClick = {
-                            if (actions.onAddCustomAccountWithRule != null) {
-                                actions.onAddCustomAccountWithRule.invoke(newName, newBalance, newMatchRule)
-                            } else {
-                                actions.onAddCustomAccount(newName, newBalance)
-                            }
-                            newName = ""
-                            newBalance = "0"
-                            newMatchRule = ""
-                            adding = false
-                            dismissKeyboard()
-                        },
-                        enabled = newName.isNotBlank(),
-                    ) { Text("创建") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newMatchRule,
+                        onValueChange = { newMatchRule = it },
+                        label = { Text("自动匹配银行与尾号（选填）") },
+                        placeholder = { Text("名称已写银行和尾号可留空；别名账户可填如：招商银行 1234") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val previewDesc = PaymentAccountMatcher.describeAccountMatch(newName, newMatchRule)
+                    if (previewDesc != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "✓ 将自动匹配微信/支付宝付款方式：$previewDesc",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Ak.accentText,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = newBalance,
+                            onValueChange = { newBalance = it },
+                            label = { Text("初始余额（元）") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                if (actions.onAddCustomAccountWithRule != null) {
+                                    actions.onAddCustomAccountWithRule.invoke(newName, newBalance, newMatchRule)
+                                } else {
+                                    actions.onAddCustomAccount(newName, newBalance)
+                                }
+                                newName = ""
+                                newBalance = "0"
+                                newMatchRule = ""
+                                adding = false
+                                dismissKeyboard()
+                            },
+                            enabled = newName.isNotBlank(),
+                        ) { Text("创建") }
+                    }
                 }
             }
 
@@ -637,36 +631,38 @@ private fun CustomAccountsSection(
                     }
                 }
 
-                if (editingRuleId == acc.id) {
-                    Spacer(Modifier.height(6.dp))
-                    val editingPreview = PaymentAccountMatcher.describeAccountMatch(acc.name, ruleInput)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = ruleInput,
-                            onValueChange = { ruleInput = it },
-                            label = { Text("银行与 4 位尾号（如 招商银行 1234）") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Button(
-                            onClick = {
-                                actions.onSetAccountMatchRule(acc.id, ruleInput)
-                                editingRuleId = null
-                                dismissKeyboard()
-                            },
-                        ) { Text("保存规则") }
-                    }
-                    if (editingPreview != null) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "识别结果：$editingPreview",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                AkExpandableVisibility(editingRuleId == acc.id) {
+                    Column {
+                        Spacer(Modifier.height(6.dp))
+                        val editingPreview = PaymentAccountMatcher.describeAccountMatch(acc.name, ruleInput)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = ruleInput,
+                                onValueChange = { ruleInput = it },
+                                label = { Text("银行与 4 位尾号（如 招商银行 1234）") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = {
+                                    actions.onSetAccountMatchRule(acc.id, ruleInput)
+                                    editingRuleId = null
+                                    dismissKeyboard()
+                                },
+                            ) { Text("保存规则") }
+                        }
+                        if (editingPreview != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "识别结果：$editingPreview",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Ak.accentText,
+                            )
+                        }
                     }
                 }
 
@@ -735,7 +731,6 @@ private fun CustomAccountsSection(
                     Text("按付款方式归类历史微信/支付宝账目")
                 }
             }
-        }
     }
 }
 
@@ -901,16 +896,12 @@ private fun CustomSchoolEditorCard(
         synAccessSource = synAccessSource.trim().ifBlank { null },
     )
 
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(
-                if (isEditingExisting) "编辑自定义院校" else "添加自定义高校（金智 CAS + 新中新）",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
+    AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.accent) {
+        Text(
+            if (isEditingExisting) "编辑自定义院校" else "添加自定义高校（金智 CAS + 新中新）",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
             Spacer(Modifier.height(4.dp))
             Text(
                 "同属「金智统一身份认证 + 新中新一卡通」的高校，通常只需填写校名与下面两个域名，其余接口会自动按标准模板生成。",
@@ -945,57 +936,60 @@ private fun CustomSchoolEditorCard(
 
             Spacer(Modifier.height(6.dp))
             TextButton(onClick = { showAdvanced = !showAdvanced }) {
-                Text(if (showAdvanced) "收起高级路径参数 ▲" else "高级路径参数（标准模板不通时展开）▾")
+                Text(if (showAdvanced) "收起高级路径参数" else "高级路径参数（标准模板不通时展开）")
+                AkDisclosure(showAdvanced)
             }
 
-            if (showAdvanced) {
-                OutlinedTextField(
-                    value = casLoginPath,
-                    onValueChange = { casLoginPath = it },
-                    label = { Text("登录路径（默认 /authserver/login 或 /cas/login）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = loginFormId,
-                    onValueChange = { loginFormId = it },
-                    label = { Text("登录表单 id（默认 pwdFromId）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = ecardServiceUrl,
-                    onValueChange = { ecardServiceUrl = it },
-                    label = { Text("CAS 回调 service 地址（留空按模板生成）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = cardUrl,
-                    onValueChange = { cardUrl = it },
-                    label = { Text("卡信息接口（留空按模板生成）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = turnoverUrl,
-                    onValueChange = { turnoverUrl = it },
-                    label = { Text("流水接口（留空按模板生成）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = synAccessSource,
-                    onValueChange = { synAccessSource = it },
-                    label = { Text("synAccessSource 参数（默认 pc，留空不带）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            AkExpandableVisibility(showAdvanced) {
+                Column(Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = casLoginPath,
+                        onValueChange = { casLoginPath = it },
+                        label = { Text("登录路径（默认 /authserver/login 或 /cas/login）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = loginFormId,
+                        onValueChange = { loginFormId = it },
+                        label = { Text("登录表单 id（默认 pwdFromId）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = ecardServiceUrl,
+                        onValueChange = { ecardServiceUrl = it },
+                        label = { Text("CAS 回调 service 地址（留空按模板生成）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = cardUrl,
+                        onValueChange = { cardUrl = it },
+                        label = { Text("卡信息接口（留空按模板生成）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = turnoverUrl,
+                        onValueChange = { turnoverUrl = it },
+                        label = { Text("流水接口（留空按模板生成）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = synAccessSource,
+                        onValueChange = { synAccessSource = it },
+                        label = { Text("synAccessSource 参数（默认 pc，留空不带）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
             if (probeLoading) {
@@ -1003,7 +997,7 @@ private fun CustomSchoolEditorCard(
                 Text(
                     "正在检测学校认证页连接与登录表单...",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = Ak.accentText,
                 )
             } else if (!probeResult.isNullOrBlank()) {
                 Spacer(Modifier.height(8.dp))
@@ -1019,7 +1013,7 @@ private fun CustomSchoolEditorCard(
                 Text(
                     tip,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = Ak.accentText,
                 )
             }
 
@@ -1063,6 +1057,5 @@ private fun CustomSchoolEditorCard(
                 ) { Text("复制配置") }
                 TextButton(onClick = onCancel) { Text("取消") }
             }
-        }
     }
 }

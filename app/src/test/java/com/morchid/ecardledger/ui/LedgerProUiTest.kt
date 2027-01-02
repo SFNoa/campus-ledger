@@ -128,25 +128,26 @@ class LedgerProUiTest {
         compose.onNodeWithText("二食堂午餐").assertExists()
         compose.onNodeWithText("日历").performClick()
 
-        // 切到日历热力视图后展示月度汇总、热力支出与 0 花省钱日标记
+        // 切到日历热力视图后展示月度汇总、方案 A 7 列 48dp 无横滑交互网格
         compose.onNodeWithText("2025年5月").assertIsDisplayed()
         compose.onNodeWithText("月支出 ¥48.50").assertExists()
         compose.onNodeWithText("0花省钱 29 天").assertExists()
-        compose.onNodeWithText("¥30").assertExists()
-        assertTrue(compose.onAllNodesWithText("0花").fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithTag("calendar_interactive_grid").assertExists()
 
-        // 点选 10 号，底部列出当天消费
+        // 点选 10 号，读数带明示笔数与精确金额，底部列出当天消费
         compose.onNodeWithText("10").performClick()
         compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("2025-05-10 · 共 1 笔"))
         compose.onNodeWithText("2025-05-10 · 共 1 笔").assertExists()
+        compose.onNodeWithText("${AK_MINUS}¥30.00").assertExists()
         compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("二食堂午餐"))
         compose.onNodeWithText("二食堂午餐").assertExists()
 
-        // 点选 0 花日（12 号），展示零花销空态提示
+        // 点选 0 花日（12 号），展示零支出状态与空态提示
         compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("12"))
         compose.onNodeWithText("12").performClick()
         compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("2025-05-12 · 共 0 笔"))
         compose.onNodeWithText("2025-05-12 · 共 0 笔").assertExists()
+        compose.onNodeWithText("零支出").assertExists()
         compose.onNodeWithTag("ledger_list").performScrollToNode(hasText("当天无收支记录 · 保持零花销好习惯"))
         compose.onNodeWithText("当天无收支记录 · 保持零花销好习惯").assertExists()
     }

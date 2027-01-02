@@ -1,5 +1,16 @@
 package com.morchid.ecardledger.ui
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,11 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.morchid.ecardledger.data.Account
 import com.morchid.ecardledger.data.AutoCategory
 import com.morchid.ecardledger.data.GeminiAssistant
@@ -52,15 +61,19 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
 
-private val SLICE_COLORS = listOf(
-    Color(0xFF1E88E5), Color(0xFF26A69A), Color(0xFFFF7043), Color(0xFFAB47BC),
-    Color(0xFF66BB6A), Color(0xFFFFCA28), Color(0xFF8D6E63), Color(0xFF42A5F5),
-    Color(0xFFEC407A), Color(0xFF78909C),
-)
+enum class StatsMode(val label: String) {
+    MONTHLY("月度"), YEARLY("年度"),
+}
 
-enum class StatsMode(val label: String, val latin: String) {
-    MONTHLY("月度", "MONTHLY"),
-    YEARLY("年度", "YEARLY"),
+// Allocate the remaining percentage points by remainder, breaking ties in display order.
+internal fun allocateDisplayPercents(parts: List<Long>): List<Int> {
+    val weights = parts.map { it.coerceAtLeast(0L).toBigInteger() }
+    val total = weights.fold(java.math.BigInteger.ZERO, java.math.BigInteger::add)
+    if (total.signum() == 0) return List(parts.size) { 0 }
+    val quotas = weights.map { (it * 100.toBigInteger()).divideAndRemainder(total) }
+    val result = quotas.map { it[0].toInt() }.toMutableList()
+    quotas.indices.sortedByDescending { quotas[it][1] }.take(100 - result.sum()).forEach { result[it]++ }
+    return result
 }
 
 internal data class CategoryBreakdown(
@@ -86,6 +99,21 @@ internal data class BalanceTrendSeries(
     val maxCents: Long,
 ) {
     val deltaCents: Long get() = endCents - startCents
+}
+
+// Round only for text. Decimal scaling avoids overflowing Long and keeps half points exact.
+internal fun sharePercent(part: Long, total: Long): Int {
+    if (part <= 0 || total <= 0) return 0
+    return part.coerceAtMost(total).toBigDecimal().movePointRight(2)
+        .divide(total.toBigDecimal(), 0, java.math.RoundingMode.HALF_UP).toInt()
+}
+
+private fun positiveShare(percent: Int) = if (percent == 0) "<1%" else "$percent%"
+
+internal fun shareLabel(part: Long, total: Long): String = when {
+    part <= 0 || total <= 0 -> "0%"
+    part <= (total - 1) / 100 -> "<1%"
+    else -> "${sharePercent(part, total)}%"
 }
 
 internal data class PeriodComparison(
@@ -144,11 +172,7 @@ internal fun computePeriodComparison(
     } else {
         null
     }
-    val foodRatioPercent = if (currentExpense > 0L && foodExpense > 0L) {
-        round(foodExpense.toDouble() * 100.0 / currentExpense.toDouble()).toInt().coerceIn(1, 100)
-    } else {
-        0
-    }
+    val foodRatioPercent = sharePercent(foodExpense, currentExpense)
 
     return PeriodComparison(
         currentPeriodKey = selectedPeriodKey,
@@ -163,7 +187,7 @@ internal fun computePeriodComparison(
 }
 
 /** 纯函数：按一级分类聚拢支出，并保留各二级分类小计供交互下钻 */
-internal fun aggregateExpenseByTopCategory(entries: List<LedgerEntry>): List<CategoryBreakdown> {
+internal fun aggregateExpenseByTopCategory(entries: List<LedgerEntry>, palette: List<Color> = AkChartPalette.colors): List<CategoryBreakdown> {
     val expenses = entries.filter {
         !it.isIncome && !it.isTransfer && it.kind != LedgerRepository.KIND_NEEDS_REVIEW && it.amountCents > 0L
     }
@@ -179,14 +203,14 @@ internal fun aggregateExpenseByTopCategory(entries: List<LedgerEntry>): List<Cat
             CategoryBreakdown(
                 topCategory = top,
                 totalCents = list.sumOf { it.amountCents },
-                color = SLICE_COLORS[index % SLICE_COLORS.size],
+                color = palette[index % palette.size],
                 subCategories = if (subs.size == 1 && subs.first().first == "未细分") emptyList() else subs,
             )
         }
 }
 
 /** 纯函数：按自定义标签汇总支出（一笔带多个标签时分别计入各自标签） */
-internal fun aggregateExpenseByTag(entries: List<LedgerEntry>): List<TagBreakdown> {
+internal fun aggregateExpenseByTag(entries: List<LedgerEntry>, palette: List<Color> = AkChartPalette.colors): List<TagBreakdown> {
     val expenses = entries.filter {
         !it.isIncome && !it.isTransfer && it.kind != LedgerRepository.KIND_NEEDS_REVIEW &&
             it.amountCents > 0L && it.tags.isNotEmpty()
@@ -206,7 +230,7 @@ internal fun aggregateExpenseByTag(entries: List<LedgerEntry>): List<TagBreakdow
                 tag = tag,
                 totalCents = pair.first,
                 count = pair.second,
-                color = SLICE_COLORS[idx % SLICE_COLORS.size],
+                color = palette[idx % palette.size],
             )
         }
 }
@@ -397,15 +421,14 @@ fun StatsScreen(
     onCopiedInsight: (() -> Unit)? = null,
 ) {
     if (entries.isEmpty()) {
-        Column(modifier) {
-            if (showHero) HeroBanner(refs = heroImages, height = 118.dp)
+        Column(modifier.statusBarsPadding()) {
             Box(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("还没有数据，先同步一次", color = Ak.TextDim, fontSize = 13.sp)
+                Text("还没有数据，先同步一次", color = Ak.TextDim, style = AkType.body)
             }
         }
         return
@@ -453,8 +476,10 @@ fun StatsScreen(
     val expenseCents = statEntries.filter { !it.isIncome }.sumOf { it.amountCents }
     val incomeCents = statEntries.filter { it.isIncome }.sumOf { it.amountCents }
 
-    val breakdowns = remember(statEntries) { aggregateExpenseByTopCategory(statEntries) }
-    val tagBreakdowns = remember(statEntries) { aggregateExpenseByTag(statEntries) }
+    val palette = AkChartPalette.colors
+    val breakdowns = remember(statEntries, palette) { aggregateExpenseByTopCategory(statEntries, palette) }
+    val tagBreakdowns = remember(statEntries, palette) { aggregateExpenseByTag(statEntries, palette) }
+    val shares = remember(breakdowns) { allocateDisplayPercents(breakdowns.map { it.totalCents }) }
     val slices = remember(breakdowns) {
         breakdowns.map { b -> Slice(label = b.topCategory, value = b.totalCents / 100f, color = b.color) }
     }
@@ -467,138 +492,186 @@ fun StatsScreen(
         computePeriodComparison(entries, mode, selectedPeriodKey, timeZoneId)
     }
 
+    val foodIndex = breakdowns.indexOfFirst { it.topCategory == "餐饮" }
+    val foodShare = shares.getOrNull(foodIndex)?.let(::positiveShare)
+        ?: shareLabel(periodComparison.foodExpenseCents, periodComparison.currentExpenseCents)
+
     val enabledAccounts = remember(accounts) { accounts.filter { it.enabled } }
 
-    Column(
-        modifier.verticalScroll(rememberScrollState()),
-    ) {
-        if (showHero) {
-            HeroBanner(refs = heroImages, height = 118.dp)
-        }
+    val periodOptions = if (mode == StatsMode.MONTHLY) months else years
+    var open by remember(mode) { mutableStateOf(false) }
+    fun selectPeriod(index: Int) {
+        val key = periodOptions.getOrNull(index) ?: return
+        if (mode == StatsMode.MONTHLY) selectedMonth = key else selectedYear = key
+        expandedCategory = null
+        selectedBarIndex = null
+        selectedTrendIndex = null
+        selectedBalanceIndex = null
+        open = false
+    }
+    Column(modifier.statusBarsPadding().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxWidth().padding(top = AkSpace.md)) {
+            val index = periodOptions.indexOf(selectedPeriodKey)
+            val date = if (mode == StatsMode.MONTHLY) {
+                val ym = YearMonth.parse(selectedPeriodKey)
+                "${ym.year}年${ym.monthValue}月"
+            } else "${selectedPeriodKey}年"
+            val measurer = rememberTextMeasurer()
+            val density = LocalDensity.current
 
-        Column(Modifier.padding(12.dp)) {
-            // ------------------------------------------------ 月度 / 年度切换
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Ak.Scrim)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                StatsMode.entries.forEach { m ->
-                    val selected = mode == m
-                    val interaction = remember { MutableInteractionSource() }
-                    Box(
-                        Modifier
-                            .background(akChipBackground(selected))
-                            .clickable(interactionSource = interaction, indication = null) {
-                                mode = m
-                                expandedCategory = null
-                                selectedBarIndex = null
-                                selectedBalanceIndex = null
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                m.label,
-                                color = akChipText(selected),
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                m.latin,
-                                color = if (selected) Ak.onAccent.copy(alpha = 0.6f) else Ak.TextFaint,
-                                fontSize = 9.sp,
-                                letterSpacing = 1.2.sp,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                if (onOpenRangeAnalysis != null) {
-                    val aiShortcutInteraction = remember { MutableInteractionSource() }
-                    val aiPillShape = androidx.compose.foundation.shape.RoundedCornerShape(
-                        if (Ak.isBrandStyle) 10.dp else 4.dp,
-                    )
-                    Box(
-                        Modifier
-                            .background(Ak.accentGlow, aiPillShape)
-                            .border(1.dp, Ak.accentSoft, aiPillShape)
-                            .clickable(
-                                interactionSource = aiShortcutInteraction,
-                                indication = null,
-                                onClick = onOpenRangeAnalysis,
-                            )
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            GeminiSparkle(size = 11.dp)
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                "AI 助手 ›",
-                                color = Ak.accent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+            val modeSwitch: @Composable () -> Unit = {
+                Row(Modifier.background(Ak.PanelHigh, AkLayout.segment)) {
+                    StatsMode.entries.forEach { m ->
+                        val selected = mode == m
+                        Box(
+                            Modifier
+                                .background(akChipBackground(selected), AkLayout.segment)
+                                .selectable(selected) {
+                                    mode = m
+                                    selectedBarIndex = null
+                                    expandedCategory = null
+                                    selectedBalanceIndex = null
+                                }
+                                .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+                                .padding(horizontal = AkSpace.md),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(m.label, color = akChipText(selected), style = AkType.control, maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
-
-            Spacer(Modifier.height(8.dp))
-
-            // 周期列表选择
-            val periodOptions = if (mode == StatsMode.MONTHLY) months else years
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                periodOptions.forEach { key ->
-                    val selected = key == selectedPeriodKey
-                    val interaction = remember { MutableInteractionSource() }
+            val periodStepper: @Composable (Modifier) -> Unit = { stepperMod ->
+                Row(
+                    stepperMod.background(Ak.Panel, AkLayout.segment),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
                     Box(
                         Modifier
-                            .background(akChipBackground(selected))
-                            .clickable(interactionSource = interaction, indication = null) {
-                                if (mode == StatsMode.MONTHLY) selectedMonth = key else selectedYear = key
-                                expandedCategory = null
-                                selectedBarIndex = null
-                                selectedTrendIndex = null
-                                selectedBalanceIndex = null
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+                            .pressBounce(enabled = index < periodOptions.lastIndex) { selectPeriod(index + 1) },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            key,
-                            color = akChipText(selected),
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        Icon(
+                            AppIcons.ChevronLeft,
+                            "上一周期",
+                            Modifier.size(18.dp),
+                            tint = if (index < periodOptions.lastIndex) Ak.Text else Ak.TextDim.copy(alpha = .45f),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .pressBounce { open = !open }
+                            .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+                            .padding(horizontal = AkSpace.xs),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(date, style = AkType.control, color = Ak.Text, maxLines = 1, softWrap = false)
+                    }
+                    Box(
+                        Modifier
+                            .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+                            .pressBounce(enabled = index > 0) { selectPeriod(index - 1) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            AppIcons.ChevronRight,
+                            "下一周期",
+                            Modifier.size(18.dp),
+                            tint = if (index > 0) Ak.Text else Ak.TextDim.copy(alpha = .45f),
                         )
                     }
                 }
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            // ------------------------------------------------ 汇总卡
-            AkPanel(tag = selectedPeriodKey.ifBlank { "STATS" }, accent = Ak.accent) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    SummaryItem("支出", expenseCents, Ak.Expense)
-                    SummaryItem("收入", incomeCents, Ak.Income)
-                    SummaryItem("结余", incomeCents - expenseCents, Ak.Text)
+            val aiButton: @Composable (Boolean) -> Unit = { iconOnly ->
+                if (onOpenRangeAnalysis != null) {
+                    Row(
+                        Modifier
+                            .background(Ak.accentGlow, AkLayout.segment)
+                            .pressBounce(onClick = onOpenRangeAnalysis)
+                            .sizeIn(minHeight = AkLayout.touch, minWidth = AkLayout.touch)
+                            .padding(horizontal = if (iconOnly) AkSpace.sm else AkSpace.md),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(AppIcons.Sparkles, if (iconOnly) "AI 助手" else null, Modifier.size(18.dp), tint = Ak.accentText)
+                        if (!iconOnly) {
+                            Spacer(Modifier.width(AkSpace.xs))
+                            Text("AI 助手", color = Ak.accentText, style = AkType.control, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
-                if (periodComparison.hasPrevComparison || periodComparison.foodRatioPercent > 0) {
-                    Spacer(Modifier.height(7.dp))
-                    AkLine()
-                    Spacer(Modifier.height(5.dp))
+            }
+
+            // 顶栏自适应（§5.2）：先收纳 AI 为无障碍图标，再将周期步进器独立成行并保留四位年份，全程 >= 48dp 触区
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
+                val touchPx = with(density) { AkLayout.touch.roundToPx() }
+                val padMdPx = with(density) { AkSpace.md.roundToPx() }
+                val gapPx = with(density) { AkSpace.sm.roundToPx() }
+                val modeW = StatsMode.entries.sumOf { maxOf(touchPx, measurer.measure(it.label, AkType.control).size.width + padMdPx * 2) }
+                val dateW = maxOf(touchPx, measurer.measure(date, AkType.control).size.width + with(density) { AkSpace.sm.roundToPx() })
+                val stepperW = touchPx * 2 + dateW
+                val aiFullW = if (onOpenRangeAnalysis != null) {
+                    maxOf(touchPx, measurer.measure("AI 助手", AkType.control).size.width + with(density) { (18.dp + AkSpace.xs + AkSpace.md * 2).roundToPx() })
+                } else 0
+                val aiIconW = if (onOpenRangeAnalysis != null) touchPx else 0
+                val gapCount = if (onOpenRangeAnalysis != null) 2 else 1
+                val fitsFullSingleRow = modeW + stepperW + aiFullW + gapPx * gapCount <= constraints.maxWidth
+                val fitsCompactAiSingleRow = modeW + stepperW + aiIconW + gapPx * gapCount <= constraints.maxWidth
+
+                if (fitsFullSingleRow) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        modeSwitch()
+                        periodStepper(Modifier)
+                        aiButton(false)
+                    }
+                } else if (fitsCompactAiSingleRow) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        modeSwitch()
+                        periodStepper(Modifier)
+                        aiButton(true)
+                    }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            modeSwitch()
+                            aiButton(true)
+                        }
+                        periodStepper(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            AkExpandableVisibility(open) {
+                Row(Modifier.padding(horizontal = AkLayout.pagePadding).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(AkSpace.sm)) {
+                    periodOptions.forEachIndexed { i, key ->
+                        FilterChip(selected = i == index, onClick = { selectPeriod(i) }, label = { Text(key) })
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(AkSpace.lg))
+
+            // ------------------------------------------------ 当期收支大数字汇总（无框直铺画布）
+            Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
+                PeriodSummary(expenseCents, incomeCents)
+                if (periodComparison.hasPrevComparison || periodComparison.foodExpenseCents > 0) {
+                    Spacer(Modifier.height(AkSpace.md))
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -609,53 +682,51 @@ fun StatsScreen(
                             val pctAbs = String.format(Locale.CHINA, "%.1f", abs(periodComparison.deltaPercent ?: 0.0))
                             val prefix = if (mode == StatsMode.MONTHLY) "较上月" else "较上年"
                             val (deltaText, deltaColor) = when {
-                                delta < 0L -> "$prefix -$pctAbs%（少花 ¥${fmtYuan(abs(delta))}）" to Ak.Income
-                                delta > 0L -> "$prefix +$pctAbs%（多花 ¥${fmtYuan(delta)}）" to Ak.Expense
+                                delta < 0L -> "$prefix ${AK_MINUS}$pctAbs%（少花 ${formatCurrencyUnsigned(abs(delta))}）" to Ak.Income
+                                delta > 0L -> "$prefix +$pctAbs%（多花 ${formatCurrencyUnsigned(delta)}）" to Ak.Expense
                                 else -> "$prefix 0.0%（持平）" to Ak.TextDim
                             }
                             Text(
                                 text = deltaText,
                                 color = deltaColor,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
+                                style = AkType.metaStrong,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                         }
-                        if (periodComparison.foodRatioPercent > 0) {
-                            if (periodComparison.hasPrevComparison) Spacer(Modifier.width(8.dp))
+                        if (periodComparison.foodExpenseCents > 0) {
+                            if (periodComparison.hasPrevComparison) Spacer(Modifier.width(AkSpace.sm))
                             Text(
-                                text = "餐饮占比 ${periodComparison.foodRatioPercent}%",
+                                text = "餐饮占比 $foodShare",
                                 color = Ak.TextDim,
-                                fontSize = 11.sp,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
+                                style = AkType.meta,
                             )
                         }
                     }
                 }
                 if (transferCount > 0) {
-                    Spacer(Modifier.height(10.dp))
-                    AkLine()
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(AkSpace.sm))
                     Text(
                         "已排除 $transferCount 笔内部转账，避免同一笔钱被算两次",
                         color = Ak.TextDim,
-                        fontSize = 11.sp,
+                        style = AkType.meta,
                     )
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(AkSpace.lg))
+            AkLine()
+            Spacer(Modifier.height(AkSpace.xl))
 
-            // ------------------------------------------------ 每日支出 / 各月支出柱图（带刻度 + 点选精确数额）
-            AkPanel(tag = if (mode == StatsMode.MONTHLY) "DAILY" else "MONTHLY") {
-                StatsHeader(
-                    title = if (mode == StatsMode.MONTHLY) "每日支出" else "各月支出",
-                    latin = if (mode == StatsMode.MONTHLY) "DAILY EXPENSE" else "MONTHLY EXPENSE",
-                )
-                Spacer(Modifier.height(8.dp))
+            // ------------------------------------------------ 每日支出 / 各月支出柱图（画布直铺）
+            Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
+                    StatsHeader(
+                        title = if (mode == StatsMode.MONTHLY) "每日支出" else "各月支出",
+                    )
+                }
+                Spacer(Modifier.height(AkSpace.sm))
                 val barData = remember(statEntries, mode, selectedPeriodKey, zone) {
                     if (mode == StatsMode.MONTHLY) {
                         val ym = runCatching { YearMonth.parse(selectedPeriodKey) }.getOrNull()
@@ -692,12 +763,12 @@ fun StatsScreen(
                 val activeDays = barData.count { it.value > 0f }
                 val peakDatum = barData.maxByOrNull { it.value }?.takeIf { it.value > 0f }
 
-                // 数值明细栏：点任意柱子显示当天/当月精确金额与笔数；默认显示峰值与均值
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Ak.PanelHigh)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                // 数值明细带：点任意柱子或长按横拖显示当天/当月精确金额与笔数；默认显示峰值与均值
+                AkTonalBand(
+                    topDivider = false,
+                    bottomDivider = false,
+                    horizontalPadding = AkLayout.pagePadding,
+                    verticalPadding = AkSpace.sm,
                 ) {
                     if (safeBarIdx != null) {
                         val d = barData[safeBarIdx]
@@ -708,16 +779,16 @@ fun StatsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "${d.detailLabel}：¥${fmtYuan(cents)}（${d.count} 笔）",
+                                "${d.detailLabel}：${formatCurrencyUnsigned(cents)}（${d.count} 笔）",
                                 color = Ak.Text,
-                                fontSize = 12.sp,
+                                style = AkType.metaStrong,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             val clearInteraction = remember { MutableInteractionSource() }
                             Text(
                                 "看均值",
-                                color = Ak.accent,
-                                fontSize = 11.sp,
+                                color = Ak.accentText,
+                                style = AkType.metaStrong,
                                 modifier = Modifier.clickable(
                                     interactionSource = clearInteraction,
                                     indication = null,
@@ -728,140 +799,122 @@ fun StatsScreen(
                         val peakCents = kotlin.math.round(peakDatum.value * 100f).toLong()
                         val avgCents = if (activeDays > 0) expenseCents / activeDays else 0L
                         Text(
-                            "最高 ${peakDatum.detailLabel} ¥${fmtYuan(peakCents)} · " +
-                                "${if (mode == StatsMode.MONTHLY) "有消费日均" else "有消费月均"} ¥${fmtYuan(avgCents)}（点击柱子看精确数额）",
+                            "最高 ${peakDatum.detailLabel} ${formatCurrencyUnsigned(peakCents)} · " +
+                                "${if (mode == StatsMode.MONTHLY) "有消费日均" else "有消费月均"} ${formatCurrencyUnsigned(avgCents)}",
                             color = Ak.TextDim,
-                            fontSize = 11.sp,
+                            style = AkType.meta,
                         )
                     } else {
-                        Text("该周期暂无支出记录", color = Ak.TextFaint, fontSize = 11.sp)
+                        Text("该周期暂无支出记录", color = Ak.TextFaint, style = AkType.meta)
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(AkSpace.md))
                 BarChart(
                     data = barData,
                     barColor = Ak.accent,
                     selectedIndex = safeBarIdx,
                     onSelect = { idx ->
-                        selectedBarIndex = if (selectedBarIndex == idx) null else idx
+                        selectedBarIndex = idx
                     },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = AkLayout.pagePadding)
                         .height(172.dp),
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(AkSpace.xl))
+            AkLine()
+            Spacer(Modifier.height(AkSpace.xl))
 
-            // ------------------------------------------------ 分类占比（一级聚拢 + 二级下钻）
-            AkPanel(tag = "CATEGORY") {
-                StatsHeader(title = "分类占比（仅支出）", latin = "DRILLDOWN")
-                Spacer(Modifier.height(10.dp))
+            // ------------------------------------------------ 分类占比（画布直铺：居中圆环 + 唯一明细列表）
+            Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
+                StatsHeader(title = "分类占比（仅支出）")
+                Spacer(Modifier.height(AkSpace.md))
                 if (breakdowns.isEmpty()) {
                     AkEmpty("该周期没有支出")
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        DonutChart(
-                            slices = slices,
-                            modifier = Modifier
-                                .size(140.dp)
-                                .padding(6.dp),
-                        )
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .padding(start = 10.dp),
-                        ) {
-                            breakdowns.take(6).forEach { b ->
-                                val pct = if (expenseCents > 0L) (b.totalCents * 100 / expenseCents).toInt() else 0
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(vertical = 2.dp),
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(9.dp)
-                                            .background(b.color, RoundedCornerShape(2.dp)),
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "${b.topCategory}  ${pct}%",
-                                        color = Ak.Text,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        fmtYuan(b.totalCents),
-                                        color = Ak.TextDim,
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                            }
-                        }
+                    val selected = breakdowns.indexOfFirst { it.topCategory == expandedCategory }.takeIf { it >= 0 }
+                    fun toggle(index: Int) {
+                        expandedCategory = if (selected == index) null else breakdowns[index].topCategory
                     }
-                    Spacer(Modifier.height(10.dp))
-                    AkLine()
-                    Spacer(Modifier.height(8.dp))
-                    breakdowns.forEach { b ->
-                        val fraction = if (expenseCents > 0L) b.totalCents.toFloat() / expenseCents else 0f
-                        val hasSubs = b.subCategories.isNotEmpty()
-                        val isExpanded = expandedCategory == b.topCategory
-                        val interaction = remember { MutableInteractionSource() }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        androidx.compose.runtime.key(selectedPeriodKey) {
+                            DonutChart(slices, Modifier.size(172.dp).testTag("expenseRing"), selected, ::toggle)
+                        }
+                        val group = selected?.let { breakdowns[it] }
+                        val amount = formatCurrencyUnsigned(group?.totalCents ?: expenseCents)
+                        val ringStyle = AkType.rowAmount
+                        val fits = measurer.measure(amount, ringStyle).size.width <= with(density) { 108.dp.toPx() }
+                        Column(
+                            Modifier.width(108.dp).testTag("ringSummary"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                group?.topCategory ?: "总支出",
+                                style = AkType.meta,
+                                color = Ak.TextDim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (fits) Text(amount, style = ringStyle, color = Ak.Text, maxLines = 1, softWrap = false)
+                            if (selected != null) Text("${positiveShare(shares[selected])}", style = AkType.meta, color = Ak.TextDim)
+                        }
+                        if (!fits) Text(amount, Modifier.padding(top = 176.dp), style = ringStyle, color = Ak.Text)
+                    }
+                    Spacer(Modifier.height(AkSpace.md))
+                    breakdowns.forEachIndexed { i, group ->
+                        val active = selected == i
+                        val children = group.subCategories
+                        val fraction = if (expenseCents > 0L) group.totalCents.toFloat() / expenseCents else 0f
+                        // 选中展开时把主行与二级明细合并为单一连续微明度块，且保持图标列严格对齐（不内缩跳动）
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable(
-                                    enabled = hasSubs,
-                                    interactionSource = interaction,
-                                    indication = null,
-                                ) {
-                                    expandedCategory = if (isExpanded) null else b.topCategory
-                                }
-                                .padding(vertical = 5.dp),
+                                .background(if (active) Ak.PanelHigh else Color.Transparent, AkLayout.segment),
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .selectable(active) { toggle(i) }
+                                    .sizeIn(minHeight = AkLayout.touch)
+                                    .padding(vertical = AkSpace.sm),
                             ) {
-                                Text(
-                                    b.topCategory + if (hasSubs) (if (isExpanded) " ▾" else " ▸") else "",
-                                    color = Ak.Text,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    "¥${fmtYuan(b.totalCents)} · ${(fraction * 100).toInt()}%",
-                                    color = Ak.TextDim,
-                                    fontSize = 12.sp,
-                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CategoryIconBadge(group.topCategory, 32.dp)
+                                    Spacer(Modifier.width(AkSpace.sm))
+                                    Text(group.topCategory, Modifier.weight(1f), color = Ak.Text, style = AkType.bodyStrong)
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(formatCurrencyUnsigned(group.totalCents), color = Ak.Text, style = AkType.rowAmount)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(AkSpace.sm).background(group.color, RoundedCornerShape(3.dp)))
+                                            Text(" ${positiveShare(shares[i])}", color = Ak.TextDim, style = AkType.meta)
+                                        }
+                                    }
+                                    Box(Modifier.width(AkSpace.xl), contentAlignment = Alignment.CenterEnd) {
+                                        if (children.isNotEmpty()) AkDisclosure(active)
+                                    }
+                                }
+                                Spacer(Modifier.height(AkSpace.xs))
+                                AkProgress(fraction = fraction, color = group.color)
                             }
-                            Spacer(Modifier.height(4.dp))
-                            AkProgress(fraction = fraction, color = b.color)
-
-                            // 二级分类下钻明细
-                            if (isExpanded && hasSubs) {
-                                Spacer(Modifier.height(6.dp))
+                            AkExpandableVisibility(active && children.isNotEmpty()) {
+                                val subShares = remember(children) { allocateDisplayPercents(children.map { it.second }) }
                                 Column(
                                     Modifier
                                         .fillMaxWidth()
-                                        .background(Ak.PanelHigh)
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        .padding(start = 40.dp, end = AkSpace.xl, bottom = AkSpace.md),
+                                    verticalArrangement = Arrangement.spacedBy(AkSpace.sm),
                                 ) {
-                                    b.subCategories.forEach { (sub, subCents) ->
-                                        val subPct = if (b.totalCents > 0L) (subCents * 100 / b.totalCents).toInt() else 0
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Text("↳ $sub", color = Ak.TextDim, fontSize = 11.sp)
-                                            Text(
-                                                "¥${fmtYuan(subCents)} ($subPct%)",
-                                                color = Ak.Text,
-                                                fontSize = 11.sp,
-                                            )
+                                    AkLine()
+                                    children.forEachIndexed { j, (name, cents) ->
+                                        Row(Modifier.fillMaxWidth()) {
+                                            Text(name, Modifier.weight(1f), color = Ak.TextDim, style = AkType.meta)
+                                            Text("${formatCurrencyUnsigned(cents)} · ${positiveShare(subShares[j])}", color = Ak.Text, style = AkType.metaStrong)
                                         }
                                     }
                                 }
@@ -871,21 +924,23 @@ fun StatsScreen(
                 }
             }
 
-            // ------------------------------------------------ 自定义标签支出统计（有打标签时自动出现）
+            // ------------------------------------------------ 自定义标签支出统计（有打标签时自动出现，画布直铺）
             if (tagBreakdowns.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                AkPanel(tag = "TAGS") {
-                    StatsHeader(title = "标签支出", latin = "CUSTOM TAGS")
-                    Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(AkSpace.xl))
+                AkLine()
+                Spacer(Modifier.height(AkSpace.xl))
+                Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
+                    StatsHeader(title = "标签支出")
+                    Spacer(Modifier.height(AkSpace.xs))
                     Text(
                         "按自定义 #标签 汇总（单笔带多个标签时分别计入）",
                         color = Ak.TextFaint,
-                        fontSize = 10.sp,
+                        style = AkType.meta,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(AkSpace.md))
                     val maxTagCents = tagBreakdowns.maxOf { it.totalCents }.coerceAtLeast(1L)
                     tagBreakdowns.forEach { tb ->
-                        Column(Modifier.padding(vertical = 4.dp)) {
+                        Column(Modifier.padding(vertical = AkSpace.xs)) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -894,17 +949,15 @@ fun StatsScreen(
                                 Text(
                                     "#${tb.tag}（${tb.count} 笔）",
                                     color = Ak.Text,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    style = AkType.bodyStrong,
                                 )
                                 Text(
-                                    "¥${fmtYuan(tb.totalCents)}",
+                                    formatCurrencyUnsigned(tb.totalCents),
                                     color = Ak.Expense,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = AkType.rowAmount,
                                 )
                             }
-                            Spacer(Modifier.height(3.dp))
+                            Spacer(Modifier.height(AkSpace.xs))
                             AkProgress(
                                 fraction = tb.totalCents.toFloat() / maxTagCents,
                                 color = tb.color,
@@ -914,48 +967,55 @@ fun StatsScreen(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(AkSpace.xl))
+            AkLine()
+            Spacer(Modifier.height(AkSpace.xl))
 
-            // ------------------------------------------------ 近 6 / 12 个月收支趋势对比柱图（带精确数额与可展开明细表）
-            AkPanel(tag = "TREND") {
+            // ------------------------------------------------ 近 6 / 12 个月收支趋势对比柱图（画布直铺）
+            Column(Modifier.fillMaxWidth()) {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatsHeader(title = "收支趋势", latin = "CASHFLOW")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatsHeader(title = "收支趋势")
+                    Row(horizontalArrangement = Arrangement.spacedBy(AkSpace.sm)) {
                         listOf(6, 12).forEach { n ->
                             val sel = trendMonths == n
                             val interaction = remember { MutableInteractionSource() }
                             Box(
                                 Modifier
-                                    .background(akChipBackground(sel))
-                                    .clickable(interactionSource = interaction, indication = null) {
+                                    .background(akChipBackground(sel), AkLayout.segment)
+                                    .selectable(selected = sel, interactionSource = interaction, indication = null) {
                                         trendMonths = n
                                         selectedTrendIndex = null
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+                                    .padding(horizontal = AkSpace.sm),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text("近${n}月", color = akChipText(sel), fontSize = 11.sp)
+                                Text("近${n}月", color = akChipText(sel), style = AkType.metaStrong)
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Spacer(Modifier.height(AkSpace.sm))
+                Row(
+                    Modifier.padding(horizontal = AkLayout.pagePadding),
+                    horizontalArrangement = Arrangement.spacedBy(AkSpace.md),
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).background(Ak.Income))
-                        Spacer(Modifier.width(4.dp))
-                        Text("月收入", color = Ak.TextDim, fontSize = 10.sp)
+                        Box(Modifier.size(AkSpace.sm).background(Ak.Income, RoundedCornerShape(2.dp)))
+                        Spacer(Modifier.width(AkSpace.xs))
+                        Text("月收入", color = Ak.TextDim, style = AkType.meta)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).background(Ak.Expense))
-                        Spacer(Modifier.width(4.dp))
-                        Text("月支出", color = Ak.TextDim, fontSize = 10.sp)
+                        Box(Modifier.size(AkSpace.sm).background(Ak.Expense, RoundedCornerShape(2.dp)))
+                        Spacer(Modifier.width(AkSpace.xs))
+                        Text("月支出", color = Ak.TextDim, style = AkType.meta)
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(AkSpace.sm))
                 val trendData = remember(entries, selectedMonth, trendMonths, timeZoneId) {
                     buildMonthlyTrendData(entries, selectedMonth, trendMonths, timeZoneId)
                 }
@@ -970,45 +1030,34 @@ fun StatsScreen(
                     val incCents = kotlin.math.round(active.income * 100f).toLong()
                     val expCents = kotlin.math.round(active.expense * 100f).toLong()
                     val netCents = incCents - expCents
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Ak.PanelHigh)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    AkTonalBand(
+                        topDivider = false,
+                        bottomDivider = false,
+                        horizontalPadding = AkLayout.pagePadding,
+                        verticalPadding = AkSpace.sm,
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                active.periodKey,
-                                color = Ak.Text,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                "点击月份柱切换",
-                                color = Ak.TextFaint,
-                                fontSize = 10.sp,
-                            )
-                        }
-                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            active.periodKey,
+                            color = Ak.Text,
+                            style = AkType.metaStrong,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(AkSpace.xs))
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("收 +¥${fmtYuan(incCents)}", color = Ak.Income, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                            Text("支 -¥${fmtYuan(expCents)}", color = Ak.Expense, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            Text("收 ${formatSignedYuan(incCents, true)}", color = Ak.Income, style = AkType.metaStrong)
+                            Text("支 ${formatSignedYuan(expCents, false)}", color = Ak.Expense, style = AkType.metaStrong)
                             Text(
-                                "净 ${if (netCents >= 0) "+" else "-"}¥${fmtYuan(abs(netCents))}",
+                                "净 ${formatSignedNetYuan(netCents)}",
                                 color = Ak.Text,
-                                fontSize = 11.sp,
+                                style = AkType.metaStrong,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(AkSpace.md))
                 }
 
                 DualBarChart(
@@ -1017,55 +1066,59 @@ fun StatsScreen(
                     onSelect = { selectedTrendIndex = it },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = AkLayout.pagePadding)
                         .height(172.dp),
                 )
 
                 if (trendData.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(AkSpace.sm))
                     val tableToggleInteraction = remember { MutableInteractionSource() }
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = AkLayout.pagePadding)
                             .clickable(interactionSource = tableToggleInteraction, indication = null) {
                                 showTrendTable = !showTrendTable
                             }
-                            .padding(vertical = 4.dp),
+                            .sizeIn(minHeight = AkLayout.touch),
                         horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            if (showTrendTable) "收起各月明细 ▴" else "展开各月精确数额 ▾",
-                            color = Ak.accent,
-                            fontSize = 11.sp,
+                            if (showTrendTable) "收起各月明细" else "展开各月精确数额",
+                            color = Ak.accentText,
+                            style = AkType.metaStrong,
                         )
+                        AkDisclosure(showTrendTable)
                     }
-                    if (showTrendTable) {
-                        Spacer(Modifier.height(4.dp))
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Ak.PanelHigh)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    AkExpandableVisibility(showTrendTable) {
+                        AkTonalBand(
+                            topDivider = true,
+                            bottomDivider = true,
+                            horizontalPadding = AkLayout.pagePadding,
+                            verticalPadding = AkSpace.sm,
                         ) {
                             Row(Modifier.fillMaxWidth()) {
-                                Text("月份", color = Ak.TextFaint, fontSize = 10.sp, modifier = Modifier.weight(1.1f))
-                                Text("月收入", color = Ak.TextFaint, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                                Text("月支出", color = Ak.TextFaint, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                                Text("月结余", color = Ak.TextFaint, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                                Text("月份", color = Ak.TextFaint, style = AkType.meta, modifier = Modifier.weight(1.1f))
+                                Text("月收入", color = Ak.TextFaint, style = AkType.meta, modifier = Modifier.weight(1f))
+                                Text("月支出", color = Ak.TextFaint, style = AkType.meta, modifier = Modifier.weight(1f))
+                                Text("月结余", color = Ak.TextFaint, style = AkType.meta, modifier = Modifier.weight(1f))
                             }
+                            Spacer(Modifier.height(AkSpace.xs))
                             AkLine()
+                            Spacer(Modifier.height(AkSpace.xs))
                             trendData.reversed().forEach { row ->
                                 val ic = kotlin.math.round(row.income * 100f).toLong()
                                 val ec = kotlin.math.round(row.expense * 100f).toLong()
                                 val nc = ic - ec
-                                Row(Modifier.fillMaxWidth()) {
-                                    Text(row.periodKey, color = Ak.Text, fontSize = 11.sp, modifier = Modifier.weight(1.1f))
-                                    Text("+${fmtYuan(ic)}", color = Ak.Income, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                                    Text("-${fmtYuan(ec)}", color = Ak.Expense, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                Row(Modifier.fillMaxWidth().padding(vertical = AkSpace.xs)) {
+                                    Text(row.periodKey, color = Ak.Text, style = AkType.meta, modifier = Modifier.weight(1.1f))
+                                    Text("+${formatAbsYuan(ic)}", color = Ak.Income, style = AkType.meta, modifier = Modifier.weight(1f))
+                                    Text("${AK_MINUS}${formatAbsYuan(ec)}", color = Ak.Expense, style = AkType.meta, modifier = Modifier.weight(1f))
                                     Text(
-                                        "${if (nc >= 0) "+" else "-"}${fmtYuan(abs(nc))}",
+                                        "${if (nc >= 0) "+" else AK_MINUS}${formatAbsYuan(nc)}",
                                         color = Ak.Text,
-                                        fontSize = 11.sp,
+                                        style = AkType.meta,
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -1075,12 +1128,14 @@ fun StatsScreen(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(AkSpace.xl))
+            AkLine()
+            Spacer(Modifier.height(AkSpace.xl))
 
-            // ------------------------------------------------ 支出 Top 排行
-            AkPanel(tag = "TOP 5") {
-                StatsHeader(title = "支出排行", latin = "TOP EXPENSES")
-                Spacer(Modifier.height(8.dp))
+            // ------------------------------------------------ 支出 Top 排行（画布直铺）
+            Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
+                StatsHeader(title = "支出排行")
+                Spacer(Modifier.height(AkSpace.sm))
                 if (topExpenses.isEmpty()) {
                     AkEmpty("暂无大额支出记录")
                 } else {
@@ -1088,24 +1143,25 @@ fun StatsScreen(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .padding(vertical = AkSpace.sm),
+                            verticalAlignment = Alignment.Top,
                         ) {
                             Text(
                                 "${idx + 1}",
-                                color = if (idx == 0) Ak.accent else Ak.TextFaint,
-                                fontSize = 13.sp,
+                                color = if (idx == 0) Ak.accentText else Ak.TextFaint,
+                                style = AkType.bodyStrong,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.width(20.dp),
+                                modifier = Modifier.width(AkSpace.xl),
                             )
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     e.merchant,
                                     color = Ak.Text,
-                                    fontSize = 13.sp,
+                                    style = AkType.bodyStrong,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                Spacer(Modifier.height(AkSpace.xs))
                                 Text(
                                     buildString {
                                         append(e.timeText.take(10))
@@ -1117,70 +1173,77 @@ fun StatsScreen(
                                         }
                                     },
                                     color = Ak.TextFaint,
-                                    fontSize = 10.sp,
+                                    style = AkType.meta,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "-¥${fmtYuan(e.amountCents)}",
+                            Spacer(Modifier.width(AkSpace.sm))
+                            AkFormattedAmount(
+                                cents = e.amountCents,
+                                role = AkAmountRole.DENSE_ROW,
+                                signMode = AkAmountSignMode.EXPENSE,
                                 color = Ak.Expense,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
                             )
                         }
-                        if (idx < topExpenses.lastIndex) AkLine()
+                        if (idx < topExpenses.lastIndex) AkInsetDivider(startIndent = AkSpace.xl, endIndent = 0.dp)
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(AkSpace.xl))
+            AkLine()
+            Spacer(Modifier.height(AkSpace.xl))
 
-            // ------------------------------------------------ 余额趋势（支持总资产/各账户切换 + 坐标轴 + 期初期末与点选明细）
-            AkPanel(tag = "BALANCE") {
-                StatsHeader(title = "余额趋势", latin = "BALANCE TREND")
-                Spacer(Modifier.height(6.dp))
+            // ------------------------------------------------ 余额趋势（画布直铺）
+            Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding)) {
+                    StatsHeader(title = "余额趋势")
+                    Spacer(Modifier.height(AkSpace.sm))
 
-                // 多账户时支持在「总资产」和各个独立账户之间切换
-                if (enabledAccounts.size > 1) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val allSel = balanceAccountId == null
-                        val allInter = remember { MutableInteractionSource() }
-                        Box(
+                    // 多账户时支持在「总资产」和各个独立账户之间切换
+                    if (enabledAccounts.size > 1) {
+                        Row(
                             Modifier
-                                .background(akChipBackground(allSel))
-                                .clickable(interactionSource = allInter, indication = null) {
-                                    balanceAccountId = null
-                                    selectedBalanceIndex = null
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(AkSpace.sm),
                         ) {
-                            Text("总资产", color = akChipText(allSel), fontSize = 11.sp)
-                        }
-                        enabledAccounts.forEach { acc ->
-                            val sel = balanceAccountId == acc.id
-                            val inter = remember { MutableInteractionSource() }
+                            val allSel = balanceAccountId == null
+                            val allInter = remember { MutableInteractionSource() }
                             Box(
                                 Modifier
-                                    .background(akChipBackground(sel))
-                                    .clickable(interactionSource = inter, indication = null) {
-                                        balanceAccountId = acc.id
+                                    .background(akChipBackground(allSel), AkLayout.segment)
+                                    .selectable(selected = allSel, interactionSource = allInter, indication = null) {
+                                        balanceAccountId = null
                                         selectedBalanceIndex = null
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+                                    .padding(horizontal = AkSpace.sm),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(acc.name, color = akChipText(sel), fontSize = 11.sp)
+                                Text("总资产", color = akChipText(allSel), style = AkType.metaStrong)
+                            }
+                            enabledAccounts.forEach { acc ->
+                                val sel = balanceAccountId == acc.id
+                                val inter = remember { MutableInteractionSource() }
+                                Box(
+                                    Modifier
+                                        .background(akChipBackground(sel), AkLayout.segment)
+                                        .selectable(selected = sel, interactionSource = inter, indication = null) {
+                                            balanceAccountId = acc.id
+                                            selectedBalanceIndex = null
+                                        }
+                                        .sizeIn(minWidth = AkLayout.touch, minHeight = AkLayout.touch)
+                                        .padding(horizontal = AkSpace.sm),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(acc.name, color = akChipText(sel), style = AkType.metaStrong)
+                                }
                             }
                         }
+                        Spacer(Modifier.height(AkSpace.sm))
                     }
-                    Spacer(Modifier.height(6.dp))
                 }
 
                 val balanceSeries = remember(
@@ -1201,51 +1264,61 @@ fun StatsScreen(
                 Text(
                     balanceSeries.sourceHint,
                     color = Ak.TextFaint,
-                    fontSize = 10.sp,
+                    style = AkType.meta,
+                    modifier = Modifier.padding(horizontal = AkLayout.pagePadding),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(AkSpace.sm))
 
                 if (balanceSeries.points.size >= 2) {
                     val delta = balanceSeries.deltaCents
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Ak.PanelHigh)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    AkTonalBand(
+                        topDivider = false,
+                        bottomDivider = false,
+                        horizontalPadding = AkLayout.pagePadding,
+                        verticalPadding = AkSpace.sm,
                     ) {
-                        Column {
-                            Text("期初余额", color = Ak.TextFaint, fontSize = 10.sp)
-                            Text(
-                                "¥${fmtYuan(balanceSeries.startCents)}",
-                                color = Ak.Text,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("期末余额", color = Ak.TextFaint, fontSize = 10.sp)
-                            Text(
-                                "¥${fmtYuan(balanceSeries.endCents)}",
-                                color = Ak.Text,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("净变化", color = Ak.TextFaint, fontSize = 10.sp)
-                            Text(
-                                (if (delta >= 0L) "+¥" else "-¥") + fmtYuan(abs(delta)),
-                                color = if (delta >= 0L) Ak.Income else Ak.Expense,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                style = TextStyle(fontFeatureSettings = AkTnumFeature),
-                            )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(AkSpace.md),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("期初余额", color = Ak.TextFaint, style = AkType.meta)
+                                Spacer(Modifier.height(AkSpace.xs))
+                                Text(
+                                    formatCurrencyUnsigned(balanceSeries.startCents),
+                                    color = Ak.Text,
+                                    style = AkType.rowAmount,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("期末余额", color = Ak.TextFaint, style = AkType.meta)
+                                Spacer(Modifier.height(AkSpace.xs))
+                                Text(
+                                    formatCurrencyUnsigned(balanceSeries.endCents),
+                                    color = Ak.Text,
+                                    style = AkType.rowAmount,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("净变化", color = Ak.TextFaint, style = AkType.meta)
+                                Spacer(Modifier.height(AkSpace.xs))
+                                Text(
+                                    formatSignedNetYuan(delta),
+                                    color = if (delta >= 0L) Ak.Income else Ak.Expense,
+                                    style = AkType.rowAmount,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(AkSpace.sm))
 
                     val activeBalIdx = (selectedBalanceIndex ?: balanceSeries.points.lastIndex)
                         .coerceIn(0, balanceSeries.points.lastIndex)
@@ -1258,18 +1331,18 @@ fun StatsScreen(
                     }
                     Text(
                         buildString {
-                            append("节点 ${selPt.detailLabel}：¥${fmtYuan(selCents)}")
+                            append("节点 ${selPt.detailLabel}：${formatCurrencyUnsigned(selCents)}")
                             if (stepDelta != null) {
                                 append("（较前点 ")
-                                append(if (stepDelta >= 0L) "+¥" else "-¥")
-                                append(fmtYuan(abs(stepDelta)))
+                                append(formatSignedNetYuan(stepDelta))
                                 append("）")
                             }
                         },
                         color = Ak.TextDim,
-                        fontSize = 11.sp,
+                        style = AkType.meta,
+                        modifier = Modifier.padding(horizontal = AkLayout.pagePadding),
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(AkSpace.sm))
 
                     BalanceLineChart(
                         points = balanceSeries.points,
@@ -1278,14 +1351,16 @@ fun StatsScreen(
                         onSelect = { selectedBalanceIndex = it },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = AkLayout.pagePadding)
                             .height(168.dp),
                     )
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(AkSpace.sm))
                     Text(
-                        "区间：最低 ¥${fmtYuan(balanceSeries.minCents)} ~ 最高 ¥${fmtYuan(balanceSeries.maxCents)}（点击折线查看各日余额）",
+                        "区间：最低 ${formatCurrencyUnsigned(balanceSeries.minCents)} ~ 最高 ${formatCurrencyUnsigned(balanceSeries.maxCents)}",
                         color = Ak.TextDim,
-                        fontSize = 10.sp,
+                        style = AkType.meta,
+                        modifier = Modifier.padding(horizontal = AkLayout.pagePadding),
                     )
                 } else {
                     BalanceLineChart(
@@ -1293,13 +1368,14 @@ fun StatsScreen(
                         lineColor = Ak.accent,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = AkLayout.pagePadding)
                             .height(120.dp),
                     )
                 }
             }
 
             if (onGenerateAiInsight != null || aiInsight != null || aiInsightError != null) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(AkSpace.xl))
                 val matchingInsight = if (aiInsightPeriodKey.isBlank() || aiInsightPeriodKey == selectedPeriodKey) {
                     aiInsight
                 } else {
@@ -1311,36 +1387,40 @@ fun StatsScreen(
                     null
                 }
                 val clipboard = LocalClipboardManager.current
-                AkPanel(tag = "AI INSIGHT", accent = Ak.accent) {
+                var showEvidence by remember(matchingInsight) { mutableStateOf(false) }
+                // 本页唯一克制焦点块：明确区分「AI 点评建议」与上方客观财务报表
+                AkFocusBlock(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = AkLayout.pagePadding),
+                    tone = Ak.accent,
+                ) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        StatsHeader("AI 消费洞察", "AI INSIGHT")
+                        StatsHeader("AI 消费洞察")
                         if (onOpenRangeAnalysis != null) {
                             TextButton(onClick = onOpenRangeAnalysis) {
-                                Text("自定义时段 ›", color = Ak.accent, fontSize = 11.sp)
+                                Text("自定义时段 ›", color = Ak.accentText, style = AkType.metaStrong)
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(AkSpace.xs))
                     Text(
                         "仅发送本期脱敏分类/商户汇总数据（不含原始通知、卡号与密码），支持 Gemini 及 DeepSeek/千问/OpenAI 等兼容模型。",
                         color = Ak.TextDim,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
+                        style = AkType.meta,
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(AkSpace.md))
 
                     if (!geminiConfigured && matchingInsight == null) {
                         Text(
                             "尚未配置大模型 API Key，当前保持 100% 纯离线统计。",
                             color = Ak.TextFaint,
-                            fontSize = 12.sp,
+                            style = AkType.body,
                         )
                         if (onOpenAiConfig != null) {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(AkSpace.sm))
                             OutlinedButton(onClick = onOpenAiConfig) {
                                 Text("去「我的」配置大模型 AI")
                             }
@@ -1354,7 +1434,7 @@ fun StatsScreen(
                             Text(
                                 "当前模型：$geminiModel",
                                 color = Ak.TextFaint,
-                                fontSize = 11.sp,
+                                style = AkType.meta,
                             )
                             Button(
                                 onClick = {
@@ -1372,7 +1452,7 @@ fun StatsScreen(
                                         strokeWidth = 2.dp,
                                         color = Ak.onAccent,
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(AkSpace.sm))
                                     Text("分析中…")
                                 } else {
                                     Text(if (matchingInsight != null) "重新生成洞察" else "生成本期 AI 洞察")
@@ -1382,14 +1462,14 @@ fun StatsScreen(
                     }
 
                     matchingError?.let { err ->
-                        Spacer(Modifier.height(8.dp))
-                        Text(err, color = Ak.Expense, fontSize = 12.sp)
+                        Spacer(Modifier.height(AkSpace.sm))
+                        Text(err, color = Ak.Expense, style = AkType.body)
                     }
 
                     matchingInsight?.let { insight ->
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         AkLine()
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(AkSpace.md))
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1398,7 +1478,7 @@ fun StatsScreen(
                             Text(
                                 insight.headline,
                                 color = Ak.Text,
-                                fontSize = 15.sp,
+                                style = AkType.bodyStrong,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f),
                             )
@@ -1408,78 +1488,90 @@ fun StatsScreen(
                                     onCopiedInsight?.invoke()
                                 },
                             ) {
-                                Text("复制报告", color = Ak.accent, fontSize = 11.sp)
+                                Text("复制报告", color = Ak.accentText, style = AkType.metaStrong)
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(AkSpace.xs))
                         Text(
                             insight.summary,
                             color = Ak.TextDim,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
+                            style = AkType.body,
                         )
-                        if (insight.highlights.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text("消费特点", color = Ak.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(4.dp))
-                            insight.highlights.forEach { item ->
-                                Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
+                        val hasEvidence = insight.highlights.isNotEmpty() ||
+                            insight.warnings.isNotEmpty() ||
+                            insight.suggestions.isNotEmpty()
+                        if (hasEvidence) {
+                            Spacer(Modifier.height(AkSpace.sm))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showEvidence = !showEvidence }
+                                    .sizeIn(minHeight = AkLayout.touch),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    if (showEvidence) "收起详细依据" else "展开详细依据",
+                                    color = Ak.accentText,
+                                    style = AkType.control,
+                                )
+                                AkDisclosure(showEvidence)
                             }
-                        }
-                        if (insight.warnings.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text("留意提醒", color = Ak.Warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(4.dp))
-                            insight.warnings.forEach { item ->
-                                Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
-                            }
-                        }
-                        if (insight.suggestions.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text("优化建议", color = Ak.Income, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(4.dp))
-                            insight.suggestions.forEach { item ->
-                                Text("· $item", color = Ak.Text, fontSize = 12.sp, lineHeight = 18.sp)
+                            AkExpandableVisibility(showEvidence) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    if (insight.highlights.isNotEmpty()) {
+                                        Spacer(Modifier.height(AkSpace.sm))
+                                        Text("消费特点", color = Ak.accentText, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.height(AkSpace.xs))
+                                        insight.highlights.forEach { item ->
+                                            Text("· $item", color = Ak.Text, style = AkType.body)
+                                        }
+                                    }
+                                    if (insight.warnings.isNotEmpty()) {
+                                        Spacer(Modifier.height(AkSpace.sm))
+                                        Text("留意提醒", color = Ak.Warning, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.height(AkSpace.xs))
+                                        insight.warnings.forEach { item ->
+                                            Text("· $item", color = Ak.Text, style = AkType.body)
+                                        }
+                                    }
+                                    if (insight.suggestions.isNotEmpty()) {
+                                        Spacer(Modifier.height(AkSpace.sm))
+                                        Text("优化建议", color = Ak.Income, style = AkType.metaStrong, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.height(AkSpace.xs))
+                                        insight.suggestions.forEach { item ->
+                                            Text("· $item", color = Ak.Text, style = AkType.body)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(AkSpace.xl))
         }
     }
 }
 
 @Composable
-private fun StatsHeader(title: String, latin: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(width = 3.dp, height = 14.dp)
-                .background(Ak.accent),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(title, color = Ak.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.width(8.dp))
-        Text(latin, color = Ak.TextFaint, fontSize = 10.sp, letterSpacing = 1.6.sp)
-    }
+private fun StatsHeader(title: String) {
+    Text(title, color = Ak.Text, style = AkType.sectionTitle)
 }
 
 @Composable
-private fun SummaryItem(label: String, cents: Long, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Ak.TextDim, fontSize = 11.sp)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "¥ " + fmtYuan(cents),
-            color = color,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            style = TextStyle(fontFeatureSettings = AkTnumFeature),
-        )
-    }
+private fun PeriodSummary(expense: Long, income: Long) {
+    val net = income - expense
+    AkSummaryColumns(
+        listOf(
+            AkSummaryMetric("支出", expense, AkAmountSignMode.UNSIGNED, Ak.Expense),
+            AkSummaryMetric("收入", income, AkAmountSignMode.UNSIGNED, Ak.Income),
+            AkSummaryMetric("结余", net, AkAmountSignMode.UNSIGNED, Ak.Text),
+        ),
+    )
 }
+
 
 private fun fmtYuan(cents: Long): String =
     String.format(Locale.CHINA, "%.2f", cents / 100.0)

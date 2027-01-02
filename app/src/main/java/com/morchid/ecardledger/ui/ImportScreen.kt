@@ -1,21 +1,13 @@
 package com.morchid.ecardledger.ui
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Icon
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -91,38 +83,38 @@ fun ImportScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // ------------------------------------------------ 分平台导出步骤
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = guideTab == 0,
-                            onClick = { guideTab = 0 },
-                            label = { Text("微信导出步骤") },
-                        )
-                        FilterChip(
-                            selected = guideTab == 1,
-                            onClick = { guideTab = 1 },
-                            label = { Text("支付宝导出步骤") },
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    if (guideTab == 0) {
-                        Step("1", "点下方「打开微信」，进入：我 → 服务 → 钱包 → 账单。")
-                        Step("2", "点右上角「常见问题」→「下载账单」→ 选「用于个人对账」。")
-                        Step("3", "选好时间范围并填写邮箱，微信会发送加密 zip 到邮箱，并单独推送解压密码。")
-                        Step("4", "在邮箱里打开附件，选「用我的账本打开」，或下载后回来点下方选文件导入。")
-                    } else {
-                        Step("1", "点下方「打开支付宝」，进入：我的 → 账单。")
-                        Step("2", "点右上角「⋯」→「开具交易流水证明」→ 选「用于个人对账」。")
-                        Step("3", "选好时间范围并填写邮箱，收到邮件后下载或直接用「我的账本」打开压缩包。")
-                        Step("4", "如提示输入密码，填入支付宝发送的解压密码即可自动解析。")
-                    }
+            // ------------------------------------------------ 分平台导出步骤（无框平整说明）
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = guideTab == 0,
+                        onClick = { guideTab = 0 },
+                        label = { Text("微信导出步骤") },
+                    )
+                    FilterChip(
+                        selected = guideTab == 1,
+                        onClick = { guideTab = 1 },
+                        label = { Text("支付宝导出步骤") },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                if (guideTab == 0) {
+                    Step("1", "点下方「打开微信」，进入：我 → 服务 → 钱包 → 账单。")
+                    Step("2", "点右上角「常见问题」→「下载账单」→ 选「用于个人对账」。")
+                    Step("3", "选好时间范围并填写邮箱，微信会发送加密 zip 到邮箱，并单独推送解压密码。")
+                    Step("4", "在邮箱里打开附件，选「用我的账本打开」，或下载后回来点下方选文件导入。")
+                } else {
+                    Step("1", "点下方「打开支付宝」，进入：我的 → 账单。")
+                    Step("2", "点右上角「⋯」→「开具交易流水证明」→ 选「用于个人对账」。")
+                    Step("3", "选好时间范围并填写邮箱，收到邮件后下载或直接用「我的账本」打开压缩包。")
+                    Step("4", "如提示输入密码，填入支付宝发送的解压密码即可自动解析。")
                 }
             }
+            Spacer(Modifier.height(14.dp))
+            AkLine()
 
             Spacer(Modifier.height(12.dp))
 
@@ -172,73 +164,52 @@ fun ImportScreen(
                 )
             }
 
-            // 加密 zip：就地输密码
+            // 加密 zip：就地输密码（唯一按需焦点块）
             if (state.importNeedPassword) {
-                Spacer(Modifier.height(12.dp))
-                Card(
-                    Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ),
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("请输入账单解压密码", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "微信解压密码通常在「微信支付」消息里，支付宝在账单导出通知里。",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it },
-                            label = { Text("解压密码") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Text,
-                                imeAction = ImeAction.Done,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Button(
-                            onClick = { actions.onSubmitPassword(password) },
-                            enabled = password.isNotBlank() && !state.importRunning,
-                        ) { Text("解密并导入") }
-                    }
+                Spacer(Modifier.height(14.dp))
+                AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.accent) {
+                    Text("请输入账单解压密码", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "微信解压密码通常在「微信支付」消息里，支付宝在账单导出通知里。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("解压密码") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { actions.onSubmitPassword(password) },
+                        enabled = password.isNotBlank() && !state.importRunning,
+                    ) { Text("解密并导入") }
                 }
             }
 
             // ------------------------------------------------ 结果
             state.importMessage?.let { text ->
-                Spacer(Modifier.height(12.dp))
-                Card(
-                    Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(text, style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(6.dp))
-                        TextButton(onClick = actions.onDismissNotice) { Text("知道了") }
-                    }
+                Spacer(Modifier.height(14.dp))
+                AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.Income) {
+                    Text(text, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = actions.onDismissNotice) { Text("知道了") }
                 }
             }
 
             state.importError?.let { text ->
-                Spacer(Modifier.height(12.dp))
-                Card(
-                    Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                    ),
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(text, style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(6.dp))
-                        TextButton(onClick = actions.onDismissNotice) { Text("知道了") }
-                    }
+                Spacer(Modifier.height(14.dp))
+                AkFocusBlock(Modifier.fillMaxWidth(), tone = Ak.Expense) {
+                    Text(text, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = actions.onDismissNotice) { Text("知道了") }
                 }
             }
 
