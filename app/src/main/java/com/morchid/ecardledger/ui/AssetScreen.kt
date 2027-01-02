@@ -30,10 +30,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.morchid.ecardledger.data.ImageStore
@@ -390,11 +395,10 @@ private fun MonthBudgetStatusCard(month: LedgerRepository.MonthBudgetSummary) {
         label = "month-budget-remaining",
     )
 
-    val remainingText = if (month.isOverBudget) {
-        "超支 ${formatCurrencyUnsigned(month.overBudgetCents)}"
-    } else {
-        "还剩 ${formatCurrencyUnsigned(month.remainingCents)}"
-    }
+    val remainingAnnotated = budgetStatusAmountText(
+        prefix = if (month.isOverBudget) "超支 " else "还剩 ",
+        amount = formatCurrencyUnsigned(if (month.isOverBudget) month.overBudgetCents else month.remainingCents),
+    )
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = LocalDensity.current
 
@@ -409,7 +413,7 @@ private fun MonthBudgetStatusCard(month: LedgerRepository.MonthBudgetSummary) {
             val leftW = measurer.measure("月度总预算", AkType.bodyStrong).size.width +
                 measurer.measure(if (month.isOverBudget) "已超支" else "预算内", AkType.metaStrong).size.width +
                 with(density) { (AkSpace.lg + AkSpace.md).roundToPx() }
-            val rightW = measurer.measure(remainingText, AkType.rowAmount).size.width
+            val rightW = measurer.measure(remainingAnnotated, AkType.rowAmount).size.width
             val singleHeader = leftW + rightW + with(density) { AkSpace.sm.roundToPx() } <= constraints.maxWidth
             if (singleHeader) {
                 Row(
@@ -422,7 +426,7 @@ private fun MonthBudgetStatusCard(month: LedgerRepository.MonthBudgetSummary) {
                         BudgetPill(month.isOverBudget)
                     }
                     Text(
-                        remainingText,
+                        remainingAnnotated,
                         color = if (month.isOverBudget) Ak.Expense else Ak.Income,
                         style = AkType.rowAmount,
                         maxLines = 1,
@@ -436,7 +440,7 @@ private fun MonthBudgetStatusCard(month: LedgerRepository.MonthBudgetSummary) {
                         BudgetPill(month.isOverBudget)
                     }
                     Text(
-                        remainingText,
+                        remainingAnnotated,
                         color = if (month.isOverBudget) Ak.Expense else Ak.Income,
                         style = AkType.rowAmount,
                         maxLines = 1,
@@ -469,6 +473,14 @@ private fun MonthBudgetStatusCard(month: LedgerRepository.MonthBudgetSummary) {
 
 /** 已设额度时的状态块：绿条代表**剩余**，花掉多少就短多少（带动画） */
 
+/** 中数同行混排（如「还剩 ¥75.70」）：中文前缀走系统 CJK，金额走 AkNumSans，避免混排割裂 */
+private fun budgetStatusAmountText(prefix: String, amount: String): AnnotatedString = buildAnnotatedString {
+    withStyle(SpanStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium)) {
+        append(prefix)
+    }
+    append(amount)
+}
+
 @Composable
 private fun BudgetPill(over: Boolean) {
     val ink = if (over) Ak.Expense else Ak.Income
@@ -499,11 +511,10 @@ private fun BudgetStatusCard(today: LedgerRepository.TodayTotals) {
         animationSpec = if (rememberReducedMotion()) androidx.compose.animation.core.snap() else tween(durationMillis = AkMotion.progress, easing = AK_EASE),
         label = "budget-remaining",
     )
-    val remainingText = if (today.isOverBudget) {
-        "超支 ${formatCurrencyUnsigned(today.overBudgetCents)}"
-    } else {
-        "还剩 ${formatCurrencyUnsigned(remaining)}"
-    }
+    val remainingAnnotated = budgetStatusAmountText(
+        prefix = if (today.isOverBudget) "超支 " else "还剩 ",
+        amount = formatCurrencyUnsigned(if (today.isOverBudget) today.overBudgetCents else remaining),
+    )
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = LocalDensity.current
 
@@ -518,7 +529,7 @@ private fun BudgetStatusCard(today: LedgerRepository.TodayTotals) {
             val leftW = measurer.measure("省钱计划", AkType.bodyStrong).size.width +
                 measurer.measure(if (today.isOverBudget) "已超支" else "预算内", AkType.metaStrong).size.width +
                 with(density) { (AkSpace.lg + AkSpace.md).roundToPx() }
-            val rightW = measurer.measure(remainingText, AkType.rowAmount).size.width
+            val rightW = measurer.measure(remainingAnnotated, AkType.rowAmount).size.width
             val singleHeader = leftW + rightW + with(density) { AkSpace.sm.roundToPx() } <= constraints.maxWidth
             if (singleHeader) {
                 Row(
@@ -531,7 +542,7 @@ private fun BudgetStatusCard(today: LedgerRepository.TodayTotals) {
                         BudgetPill(today.isOverBudget)
                     }
                     Text(
-                        remainingText,
+                        remainingAnnotated,
                         color = if (today.isOverBudget) Ak.Expense else Ak.Income,
                         style = AkType.rowAmount,
                         maxLines = 1,
@@ -545,7 +556,7 @@ private fun BudgetStatusCard(today: LedgerRepository.TodayTotals) {
                         BudgetPill(today.isOverBudget)
                     }
                     Text(
-                        remainingText,
+                        remainingAnnotated,
                         color = if (today.isOverBudget) Ak.Expense else Ak.Income,
                         style = AkType.rowAmount,
                         maxLines = 1,

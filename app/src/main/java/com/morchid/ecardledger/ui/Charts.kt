@@ -10,7 +10,11 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.Dp
 import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.core.content.res.ResourcesCompat
+import com.morchid.ecardledger.R
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -92,10 +96,94 @@ private fun trimTrailingZeros(s: String): String =
 
 internal fun formatAxisTick(yuan: Float): String = "¥" + formatCompactYuan(yuan)
 
+@Composable
+private fun rememberAkNumChartTypeface(bold: Boolean = false): Typeface? {
+    val context = LocalContext.current
+    val resId = if (bold) R.font.ak_num_sans_semibold else R.font.ak_num_sans_medium
+    return remember(context, resId) {
+        runCatching { ResourcesCompat.getFont(context, resId) }.getOrNull()
+    }
+}
+
+/** 双柱选中态标签防重叠排版结果（两个水平胶囊的中心 X 与文字基线 Y） */
+internal data class DualCalloutLayout(
+    val leftCenterX: Float,
+    val leftTextY: Float,
+    val rightCenterX: Float,
+    val rightTextY: Float,
+)
+
+/**
+ * 计算收支双柱选中时的两个胶囊位置：
+ * - 优先左右并排且保证两框之间保留 >= [minGap] 净空，整体限幅在 [plotLeft, plotRight] 内绝不溢出；
+ * - 两柱高度接近时（基线差 < 胶囊高 + minGap/2）自动拉平到同一条水平基线，避免微弱阶梯错位；
+ * - 极端窄屏连总宽都放不下时退化为上下错层，数学上杜绝双框相交重叠。
+ */
+internal fun layoutDualCalloutPair(
+    rawLeftX: Float,
+    rawRightX: Float,
+    leftPillW: Float,
+    rightPillW: Float,
+    rawLeftY: Float,
+    rawRightY: Float,
+    pillH: Float,
+    minGap: Float,
+    plotLeft: Float,
+    plotRight: Float,
+    minTextY: Float,
+): DualCalloutLayout {
+    val plotWidth = (plotRight - plotLeft).coerceAtLeast(1f)
+    val totalNeed = leftPillW + minGap + rightPillW
+    if (totalNeed > plotWidth) {
+        val leftCx = rawLeftX.coerceIn(plotLeft + leftPillW / 2f, (plotRight - leftPillW / 2f).coerceAtLeast(plotLeft + leftPillW / 2f))
+        val rightCx = rawRightX.coerceIn(plotLeft + rightPillW / 2f, (plotRight - rightPillW / 2f).coerceAtLeast(plotLeft + rightPillW / 2f))
+        val topY = minOf(rawLeftY, rawRightY).coerceAtLeast(minTextY)
+        val lowerY = maxOf(rawLeftY, rawRightY).coerceAtLeast(topY + pillH + minGap / 2f)
+        return if (rawLeftY <= rawRightY) {
+            DualCalloutLayout(leftCx, topY, rightCx, lowerY)
+        } else {
+            DualCalloutLayout(leftCx, lowerY, rightCx, topY)
+        }
+    }
+
+    val midX = (rawLeftX + rawRightX) / 2f
+    var leftEdge = minOf(rawLeftX - leftPillW / 2f, midX - minGap / 2f - leftPillW)
+    var rightEdge = maxOf(rawRightX - rightPillW / 2f, midX + minGap / 2f)
+    if (leftEdge < plotLeft) {
+        val shift = plotLeft - leftEdge
+        leftEdge += shift
+        rightEdge += shift
+    }
+    if (rightEdge + rightPillW > plotRight) {
+        val shift = (rightEdge + rightPillW) - plotRight
+        rightEdge -= shift
+        leftEdge -= shift
+    }
+    leftEdge = leftEdge.coerceAtLeast(plotLeft)
+    if (rightEdge < leftEdge + leftPillW + minGap) {
+        rightEdge = leftEdge + leftPillW + minGap
+    }
+
+    val alignSameRow = abs(rawLeftY - rawRightY) < pillH + minGap / 2f
+    val leftY = (if (alignSameRow) minOf(rawLeftY, rawRightY) else rawLeftY).coerceAtLeast(minTextY)
+    val rightY = (if (alignSameRow) minOf(rawLeftY, rawRightY) else rawRightY).coerceAtLeast(minTextY)
+    return DualCalloutLayout(
+        leftCenterX = leftEdge + leftPillW / 2f,
+        leftTextY = leftY,
+        rightCenterX = rightEdge + rightPillW / 2f,
+        rightTextY = rightY,
+    )
+}
+
 /** 收支对比双柱图（带 Y 轴刻度、柱顶数值、点选高亮） */
 @Composable
 private fun tickInset(min: Float, range: Float, label: (Float) -> String = ::formatAxisTick) = with(LocalDensity.current) {
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = AkType.micro.fontSize.toPx() }
+    val numTypeface = rememberAkNumChartTypeface(bold = false)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = AkType.micro.fontSize.toPx()
+        fontFeatureSettings = AkNumFeature
+        if (numTypeface != null) typeface = numTypeface
+    }
     val width = listOf(min, min + range / 2, min + range)
         .maxOf { paint.measureText(label(it)) }
     width.toDp() + 8.dp
@@ -158,12 +246,17 @@ fun DualBarChart(
     val leftPadDp = tickInset(0f, axisMax)
     val rightPadDp = 6.dp
     val growth = chartGrowth(data)
+    val numAxisTypeface = rememberAkNumChartTypeface(bold = false)
+    val numValTypeface = rememberAkNumChartTypeface(bold = true)
     val tapModifier = modifier.chartInput(data.size, leftPadDp, rightPadDp, false, onSelect)
 
     Canvas(tapModifier) {
         val leftPad = leftPadDp.toPx()
         val rightPad = rightPadDp.toPx()
-        val metrics = Paint().apply { textSize = AkType.micro.fontSize.toPx() }.fontMetrics
+        val metrics = Paint().apply {
+            textSize = AkType.micro.fontSize.toPx()
+            if (numAxisTypeface != null) typeface = numAxisTypeface
+        }.fontMetrics
         val lineHeight = metrics.descent - metrics.ascent
         val topPad = lineHeight + 9.dp.toPx()
         val bottomPad = lineHeight * 1.5f + 6.dp.toPx()
@@ -176,18 +269,23 @@ fun DualBarChart(
             textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.RIGHT
+            fontFeatureSettings = AkNumFeature
+            if (numAxisTypeface != null) typeface = numAxisTypeface
         }
         val xPaint = android.graphics.Paint().apply {
             isAntiAlias = true
             textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.CENTER
+            fontFeatureSettings = AkNumFeature
+            if (numAxisTypeface != null) typeface = numAxisTypeface
         }
         val valPaint = android.graphics.Paint().apply {
             isAntiAlias = true
             textSize = AkType.micro.fontSize.toPx()
             textAlign = android.graphics.Paint.Align.CENTER
-            isFakeBoldText = true
+            fontFeatureSettings = AkNumFeature
+            if (numValTypeface != null) typeface = numValTypeface else isFakeBoldText = true
         }
 
         // Y 轴 3 条参考线与刻度（0 / 中值 / 顶值）
@@ -214,8 +312,16 @@ fun DualBarChart(
         val pairWidth = (slot * 0.72f).coerceAtLeast(4f)
         val gap = (pairWidth * 0.12f).coerceAtLeast(1.5f)
         val barWidth = ((pairWidth - gap) / 2f).coerceAtLeast(2f)
-        val showAllValues = data.size <= 6
         val fallbackHighlight = data.indices.maxByOrNull { maxOf(data[it].income, data[it].expense) }
+        val allFitUnselected = selectedIndex == null && data.size <= 6 && data.all { d ->
+            val incW = if (d.income > 0f) valPaint.measureText(formatCompactYuan(d.income)) else 0f
+            val expW = if (d.expense > 0f) valPaint.measureText(formatCompactYuan(d.expense)) else 0f
+            if (d.income > 0f && d.expense > 0f) {
+                incW + expW + 4.dp.toPx() <= slot * 0.94f
+            } else {
+                maxOf(incW, expW) + 2.dp.toPx() <= slot * 0.94f
+            }
+        }
 
         data.forEachIndexed { index, datum ->
             val slotLeft = leftPad + index * slot
@@ -258,23 +364,23 @@ fun DualBarChart(
                 )
             }
 
-            // Exact amounts remain in the selected-period summary and expandable table.
-            if (showAllValues || isSelected || (selectedIndex == null && index == fallbackHighlight)) {
-                val bothNonZero = datum.income > 0f && datum.expense > 0f
-                val maxLabelW = if (bothNonZero) barWidth + gap else slot * 0.94f
-                fun drawAmount(value: Float, x: Float, height: Float, ink: Int, pillColor: Color) {
-                    if (value <= 0f) return
-                    val text = formatCompactYuan(value)
-                    val tw = valPaint.measureText(text)
-                    if (!isSelected && tw + 2.dp.toPx() > maxLabelW) return
-                    val cx = labelCenter(x, tw, leftPad, size.width - rightPad) ?: return
-                    val textY = (baseY - height - valPaint.descent() - 4.dp.toPx())
-                        .coerceAtLeast(-valPaint.ascent() + 1.dp.toPx())
-                    if (isSelected) {
-                        val hPad = 4.dp.toPx()
-                        val vPad = 1.5.dp.toPx()
+            // 选中某月时仅标注该月（彻底消除未选中月份的孤立残留数字如 2k）；
+            // 未选中时仅在全月全部放得下时全标，否则只标注峰值月。
+            val shouldAnnotate = when {
+                selectedIndex != null -> isSelected
+                allFitUnselected -> true
+                else -> index == fallbackHighlight
+            }
+            if (shouldAnnotate) {
+                val plotRight = size.width - rightPad
+                val hPad = 4.dp.toPx()
+                val vPad = 1.5.dp.toPx()
+                val minGap = 4.dp.toPx()
+                val pillH = (valPaint.descent() - valPaint.ascent()) + vPad * 2f
+                val minTextY = -valPaint.ascent() + vPad + 1.dp.toPx()
+                fun drawPillText(text: String, tw: Float, cx: Float, textY: Float, ink: Int, pillColor: Color, withPill: Boolean) {
+                    if (withPill) {
                         val pillTop = textY + valPaint.ascent() - vPad
-                        val pillH = (valPaint.descent() - valPaint.ascent()) + vPad * 2
                         drawRoundRect(
                             color = calloutBg,
                             topLeft = Offset(cx - tw / 2f - hPad, pillTop),
@@ -292,8 +398,48 @@ fun DualBarChart(
                     valPaint.color = ink
                     drawContext.canvas.nativeCanvas.drawText(text, cx, textY, valPaint)
                 }
-                drawAmount(datum.income, groupLeft + barWidth / 2, incH, incomeTextColor, incomeColor)
-                drawAmount(datum.expense, groupLeft + barWidth * 1.5f + gap, expH, expenseTextColor, expenseColor)
+
+                val hasInc = datum.income > 0f
+                val hasExp = datum.expense > 0f
+                val rawIncX = groupLeft + barWidth / 2f
+                val rawExpX = groupLeft + barWidth * 1.5f + gap
+                val rawIncY = (baseY - incH - valPaint.descent() - 4.dp.toPx()).coerceAtLeast(minTextY)
+                val rawExpY = (baseY - expH - valPaint.descent() - 4.dp.toPx()).coerceAtLeast(minTextY)
+
+                if (hasInc && hasExp) {
+                    val incText = formatCompactYuan(datum.income)
+                    val expText = formatCompactYuan(datum.expense)
+                    val incTw = valPaint.measureText(incText)
+                    val expTw = valPaint.measureText(expText)
+                    val pad = if (isSelected) hPad * 2f else 0f
+                    val layout = layoutDualCalloutPair(
+                        rawLeftX = rawIncX,
+                        rawRightX = rawExpX,
+                        leftPillW = incTw + pad,
+                        rightPillW = expTw + pad,
+                        rawLeftY = rawIncY,
+                        rawRightY = rawExpY,
+                        pillH = pillH,
+                        minGap = minGap,
+                        plotLeft = leftPad,
+                        plotRight = plotRight,
+                        minTextY = minTextY,
+                    )
+                    drawPillText(incText, incTw, layout.leftCenterX, layout.leftTextY, incomeTextColor, incomeColor, isSelected)
+                    drawPillText(expText, expTw, layout.rightCenterX, layout.rightTextY, expenseTextColor, expenseColor, isSelected)
+                } else if (hasInc) {
+                    val incText = formatCompactYuan(datum.income)
+                    val incTw = valPaint.measureText(incText)
+                    val boxW = incTw + if (isSelected) hPad * 2f else 0f
+                    val cx = labelCenter(rawIncX, boxW, leftPad, plotRight)
+                    if (cx != null) drawPillText(incText, incTw, cx, rawIncY, incomeTextColor, incomeColor, isSelected)
+                } else if (hasExp) {
+                    val expText = formatCompactYuan(datum.expense)
+                    val expTw = valPaint.measureText(expText)
+                    val boxW = expTw + if (isSelected) hPad * 2f else 0f
+                    val cx = labelCenter(rawExpX, boxW, leftPad, plotRight)
+                    if (cx != null) drawPillText(expText, expTw, cx, rawExpY, expenseTextColor, expenseColor, isSelected)
+                }
             }
         }
         drawDates(xPaint, data.size, selectedIndex, leftPad, size.width - rightPad,
@@ -324,12 +470,17 @@ fun BarChart(
     val leftPadDp = tickInset(0f, axisMax)
     val rightPadDp = 6.dp
     val growth = chartGrowth(data)
+    val numAxisTypeface = rememberAkNumChartTypeface(bold = false)
+    val numValTypeface = rememberAkNumChartTypeface(bold = true)
     val tapModifier = modifier.chartInput(data.size, leftPadDp, rightPadDp, false, onSelect)
 
     Canvas(tapModifier) {
         val leftPad = leftPadDp.toPx()
         val rightPad = rightPadDp.toPx()
-        val metrics = Paint().apply { textSize = AkType.micro.fontSize.toPx() }.fontMetrics
+        val metrics = Paint().apply {
+            textSize = AkType.micro.fontSize.toPx()
+            if (numAxisTypeface != null) typeface = numAxisTypeface
+        }.fontMetrics
         val lineHeight = metrics.descent - metrics.ascent
         val topPad = lineHeight + 9.dp.toPx()
         val bottomPad = lineHeight * 1.5f + 6.dp.toPx()
@@ -342,19 +493,24 @@ fun BarChart(
             textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.RIGHT
+            fontFeatureSettings = AkNumFeature
+            if (numAxisTypeface != null) typeface = numAxisTypeface
         }
         val xPaint = android.graphics.Paint().apply {
             isAntiAlias = true
             textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.CENTER
+            fontFeatureSettings = AkNumFeature
+            if (numAxisTypeface != null) typeface = numAxisTypeface
         }
         val valPaint = android.graphics.Paint().apply {
             isAntiAlias = true
             textSize = AkType.micro.fontSize.toPx()
             color = strongTextColor
             textAlign = android.graphics.Paint.Align.CENTER
-            isFakeBoldText = true
+            fontFeatureSettings = AkNumFeature
+            if (numValTypeface != null) typeface = numValTypeface else isFakeBoldText = true
         }
 
         val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
@@ -511,12 +667,17 @@ fun BalanceLineChart(
     val leftPadDp = tickInset(yMin, yRange, ::lineTick)
     val rightPadDp = 12.dp
     val growth = chartGrowth(points)
+    val numAxisTypeface = rememberAkNumChartTypeface(bold = false)
+    val numValTypeface = rememberAkNumChartTypeface(bold = true)
     val tapModifier = modifier.chartInput(points.size, leftPadDp, rightPadDp, true, onSelect)
 
     Canvas(tapModifier) {
         val leftPad = leftPadDp.toPx()
         val rightPad = rightPadDp.toPx()
-        val metrics = Paint().apply { textSize = AkType.micro.fontSize.toPx() }.fontMetrics
+        val metrics = Paint().apply {
+            textSize = AkType.micro.fontSize.toPx()
+            if (numAxisTypeface != null) typeface = numAxisTypeface
+        }.fontMetrics
         val lineHeight = metrics.descent - metrics.ascent
         val topPad = lineHeight + 9.dp.toPx()
         val bottomPad = lineHeight * 1.5f + 6.dp.toPx()
@@ -529,19 +690,24 @@ fun BalanceLineChart(
             textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.RIGHT
+            fontFeatureSettings = AkNumFeature
+            if (numAxisTypeface != null) typeface = numAxisTypeface
         }
         val xPaint = android.graphics.Paint().apply {
             isAntiAlias = true
             textSize = AkType.micro.fontSize.toPx()
             color = axisTextColor
             textAlign = android.graphics.Paint.Align.CENTER
+            fontFeatureSettings = AkNumFeature
+            if (numAxisTypeface != null) typeface = numAxisTypeface
         }
         val tagPaint = android.graphics.Paint().apply {
             isAntiAlias = true
             textSize = AkType.micro.fontSize.toPx()
             color = strongTextColor
             textAlign = android.graphics.Paint.Align.CENTER
-            isFakeBoldText = true
+            fontFeatureSettings = AkNumFeature
+            if (numValTypeface != null) typeface = numValTypeface else isFakeBoldText = true
         }
 
         // Y 轴 3 条参考线与刻度

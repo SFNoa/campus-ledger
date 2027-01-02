@@ -804,7 +804,7 @@ internal fun CategoryPickerDialog(
                     Column {
                         Text(entry.merchant, color = Ak.Text, style = AkType.bodyStrong)
                         if (needsReview) {
-                            Text("金额待确认", color = Ak.Text, style = AkType.summaryAmount)
+                            Text("金额待确认", color = Ak.Text, style = AkType.sectionTitle)
                         } else {
                             AkFormattedAmount(
                                 cents = entry.amountCents,

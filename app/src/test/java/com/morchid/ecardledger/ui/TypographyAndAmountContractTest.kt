@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -154,7 +155,19 @@ class TypographyAndAmountContractTest {
                     @Suppress("DEPRECATION")
                     assertEquals(false, style.platformStyle?.paragraphStyle?.includeFontPadding)
                 }
-                // 数字样式必须带 tnum
+                // 数字样式必须带 tnum 且统一接入 Phase 2 DIN 系 AkNumSans，中文样式保持系统默认 FontFamily.Default
+                listOf(
+                    AkType.displayAmount, AkType.displayAmountCompact,
+                    AkType.summaryAmount, AkType.rowAmount, AkType.micro,
+                ).forEach { style ->
+                    assertEquals(AkNumFont, style.fontFamily)
+                }
+                listOf(
+                    AkType.sectionTitle, AkType.titleBar, AkType.bodyStrong,
+                    AkType.body, AkType.control, AkType.meta, AkType.metaStrong,
+                ).forEach { style ->
+                    assertEquals(FontFamily.Default, style.fontFamily)
+                }
                 listOf(AkType.displayAmount, AkType.summaryAmount, AkType.rowAmount, AkType.micro).forEach { style ->
                     assertTrue(style.fontFeatureSettings?.contains("tnum") == true)
                 }
@@ -162,6 +175,73 @@ class TypographyAndAmountContractTest {
             }
         }
         compose.runOnIdle { assertTrue(applied) }
+    }
+
+    @Test
+    fun phase2AkNumSansFontResourceAndOflLicenseMeetSizeAndComplianceBudgets() {
+        val mainRoot = listOf(File("src/main"), File("app/src/main")).firstOrNull { it.isDirectory }
+            ?: error("Cannot locate src/main from ${File(".").absolutePath}")
+        val fontNames = listOf(
+            "ak_num_sans_regular.ttf",
+            "ak_num_sans_medium.ttf",
+            "ak_num_sans_semibold.ttf",
+            "ak_num_sans_bold.ttf",
+            "ak_num_sans_black.ttf",
+        )
+        val totalBytes = fontNames.sumOf { name ->
+            val f = File(mainRoot, "res/font/$name")
+            assertTrue("缺少 Phase 2 数字字体文件: ${f.absolutePath}", f.isFile)
+            assertTrue("字体文件过小: ${f.name}", f.length() > 1_024L)
+            f.length()
+        }
+        assertTrue(
+            "AkNumSans 全字重合计体积应 < 150 KB，实际=$totalBytes bytes",
+            totalBytes < 153_600L,
+        )
+        val licenseFile = File(mainRoot, "assets/licenses/AkNumSans-OFL.txt")
+        assertTrue("缺少 SIL OFL 1.1 许可文件: ${licenseFile.absolutePath}", licenseFile.isFile)
+        val licenseText = licenseFile.readText(Charsets.UTF_8)
+        assertTrue(licenseText.contains("SIL OPEN FONT LICENSE Version 1.1"))
+        assertTrue(licenseText.contains("AkNumSans"))
+    }
+
+    @Test
+    fun dualBarCalloutLayoutNeverOverlapsOrClips() {
+        // 中间柱：3.1k 与 3k 胶囊各宽 64/52px，原始柱心相距 36px，必须自动推开留足 8px 净空且水平对齐
+        val mid = layoutDualCalloutPair(
+            rawLeftX = 182f, rawRightX = 218f,
+            leftPillW = 64f, rightPillW = 52f,
+            rawLeftY = 60f, rawRightY = 66f,
+            pillH = 26f, minGap = 8f,
+            plotLeft = 40f, plotRight = 360f, minTextY = 20f,
+        )
+        val midLeftMax = mid.leftCenterX + 32f
+        val midRightMin = mid.rightCenterX - 26f
+        assertTrue("两胶囊应保持 >= 8px 间距，实际=${midRightMin - midLeftMax}", midRightMin - midLeftMax >= 7.9f)
+        assertEquals("近高双柱胶囊应齐平基线", mid.leftTextY, mid.rightTextY, 0.01f)
+
+        // 最左柱：推开后不得越出左边界 plotLeft
+        val leftEdge = layoutDualCalloutPair(
+            rawLeftX = 48f, rawRightX = 76f,
+            leftPillW = 64f, rightPillW = 52f,
+            rawLeftY = 60f, rawRightY = 62f,
+            pillH = 26f, minGap = 8f,
+            plotLeft = 40f, plotRight = 360f, minTextY = 20f,
+        )
+        assertTrue(leftEdge.leftCenterX - 32f >= 39.9f)
+        assertTrue((leftEdge.rightCenterX - 26f) - (leftEdge.leftCenterX + 32f) >= 7.9f)
+
+        // 最右柱：推开后不得越出右边界 plotRight
+        val rightEdge = layoutDualCalloutPair(
+            rawLeftX = 324f, rawRightX = 352f,
+            leftPillW = 64f, rightPillW = 52f,
+            rawLeftY = 60f, rawRightY = 120f,
+            pillH = 26f, minGap = 8f,
+            plotLeft = 40f, plotRight = 360f, minTextY = 20f,
+        )
+        assertTrue(rightEdge.rightCenterX + 26f <= 360.1f)
+        assertTrue((rightEdge.rightCenterX - 26f) - (rightEdge.leftCenterX + 32f) >= 7.9f)
+        assertTrue("高低差显著的双柱保持各自柱顶高度", rightEdge.rightTextY > rightEdge.leftTextY + 20f)
     }
 
     @Test

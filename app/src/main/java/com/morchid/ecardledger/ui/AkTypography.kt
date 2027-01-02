@@ -3,11 +3,13 @@ package com.morchid.ecardledger.ui
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.morchid.ecardledger.R
 
 /**
  * 严格 4dp 网格的 6 档全局留白标尺：
@@ -24,11 +26,18 @@ internal object AkSpace {
 }
 
 /**
- * 数字与金额专属字体 Token（Phase 1 = FontFamily.Default；
- * Phase 2 若实测跨 ROM `tnum` 不达标，可单点切换至离线子集 `res/font/ak_num_sans.ttf`）。
- * 作用域仅限金额、百分比、图表刻度与算式结果，严禁挂到中文正文或标题。
+ * Phase 2 离线 DIN 系数字与金额专属字体子集（`AkNumSans`，5 档静态字重合计 ~58.6 KB，
+ * 派生自开源 DINish v4.007，已按 SIL OFL 1.1 去除保留字体名并随包附带 `assets/licenses/AkNumSans-OFL.txt`）。
+ * 直腰修长比例（`tnum` 槽宽 `0.512em`，全 5 档字重等宽差为 `0`），与 MiSans / 思源黑体 / 苹方协调搭配；
+ * 作用域严格限定于金额、百分比、图表刻度与算式结果，严禁挂到中文正文、商户名或中文标题。
  */
-internal val AkNumFont: FontFamily = FontFamily.Default
+internal val AkNumFont: FontFamily = FontFamily(
+    Font(R.font.ak_num_sans_regular, FontWeight.Normal),
+    Font(R.font.ak_num_sans_medium, FontWeight.Medium),
+    Font(R.font.ak_num_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.ak_num_sans_bold, FontWeight.Bold),
+    Font(R.font.ak_num_sans_black, FontWeight.Black),
+)
 
 /** 等宽衬线对齐数字（Tabular + Lining Numerals） */
 internal const val AkNumFeature: String = "tnum, lnum"
